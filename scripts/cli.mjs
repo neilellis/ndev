@@ -161,6 +161,7 @@ const groups = {
       plan: '--base <ref> [--pr <n> | --event <file>] [--proven <sha>]',
       evidence: '--plan <file> [--body <file>]',
       snapshots: '--out <dir> (--pr <n> | --local) [--servers <list>] [--routes <list>] [--base <ref>]',
+      routes: '[--servers <list>] [--base <ref>]',
       report: '--plan <file> [--verdict <file> --evidence <file>] [--grid <file>] (--pr <n> | --local)',
       run: '(--pr <n> | --local) [--base <ref>] [--out <dir>] [--body <file>]',
       install: '<project-path> [--dry-run] [--yes] [--force] [--ref <ndev commit>]',

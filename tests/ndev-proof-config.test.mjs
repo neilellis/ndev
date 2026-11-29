@@ -60,7 +60,7 @@ function stop(pid) {
 test('the schema accepts dev servers and proof settings', () => {
   assert.equal(validate({
     devServers: { web: { command: 'npm run dev', cwd: 'apps/web', port: 3000, ready: 'http://localhost:3000/', env: { A: 'b' }, routes: ['/', '/settings'], timeout: 90 } },
-    proof: { enabled: true, checks: { visual: false }, viewports: [{ name: 'phone', width: 390, height: 844 }], schemes: ['light', 'dark'], label: 'skip-proof', tiers: { small: 50, large: 400 }, limits: { standard: { turns: 20, budget: 1.5 }, complex: { turns: 80 } } },
+    proof: { enabled: true, checks: { visual: false }, viewports: [{ name: 'phone', width: 390, height: 844 }], schemes: ['light', 'dark'], label: 'skip-proof', tiers: { small: 50, large: 400 }, limits: { standard: { turns: 20, budget: 1.5 }, complex: { turns: 80 } }, snapshots: { maxRoutes: 4, maxCells: 24, maxCalls: 2 } },
   }), undefined)
 })
 
@@ -81,6 +81,8 @@ for (const [config, path, fix] of [
   [{ proof: { limits: { standard: { turns: 0 } } } }, 'proof.limits.standard', 'turns a whole number from 1'],
   [{ proof: { limits: { complex: { budget: -1 } } } }, 'proof.limits.complex', 'budget in US dollars above 0'],
   [{ proof: { limits: { complex: { minutes: 3 } } } }, 'proof.limits.complex', 'the keys are turns, budget'],
+  [{ proof: { snapshots: { maxRoutes: 0 } } }, 'proof.snapshots', 'each a whole number from 1'],
+  [{ proof: { snapshots: { routes: 5 } } }, 'proof.snapshots', 'the keys are maxRoutes, maxCells, maxCalls'],
 ]) {
   test(`the schema refuses a bad ${path}, naming the path and the fix`, () => {
     const error = validate(config)
@@ -100,6 +102,7 @@ test('proof settings come from the base ref, so a pull request cannot turn its o
   assert.deepEqual(settings.checks, { requirements: true, code: true, visual: false, tests: true, model: true, docs: true, lessons: true })
   assert.equal(settings.label, 'no-proof')
   assert.deepEqual(settings.limits, { standard: { turns: 40, budget: 3 }, complex: { turns: 100, budget: 10 } })
+  assert.deepEqual(settings.snapshots, { maxRoutes: 10, maxCells: 60, maxCalls: 6 })
   assert.equal(settings.source, 'main:.ndev.json')
 })
 
