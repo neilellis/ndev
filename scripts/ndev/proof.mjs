@@ -230,7 +230,7 @@ export function runProof([verb, ...argv]) {
     return evidence(gitWorkspace().root, values)
   }
   if (verb === 'snapshots') {
-    const { values } = argsFor(argv, { pr: { type: 'string' }, routes: { type: 'string' }, servers: { type: 'string' }, out: { type: 'string' }, base: { type: 'string' }, local: { type: 'boolean' } }, repair)
+    const { values } = argsFor(argv, { pr: { type: 'string' }, routes: { type: 'string' }, servers: { type: 'string' }, viewports: { type: 'string' }, schemes: { type: 'string' }, out: { type: 'string' }, base: { type: 'string' }, local: { type: 'boolean' } }, repair)
     return snapshots(gitWorkspace().root, values)
   }
   if (verb === 'routes') {
