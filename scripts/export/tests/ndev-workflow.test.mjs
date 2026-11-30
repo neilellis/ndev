@@ -1729,6 +1729,17 @@ test('a checkpoint while blocked commits and pushes other work, and the block st
   assert.equal(wf.blocked.message, 'Need the API key')
 })
 
+test('a checkpoint while blocked before the base check is refused as in developing', () => {
+  const p = project()
+  const fake = services(p)
+  answer(cli(p, ['blocked', '--message', 'Need the API key'], fake))
+  setRecord(p, { baseCheck: undefined })
+  const before = git(p.work, 'rev-parse', 'HEAD')
+  assert.match(refusal(cli(p, ['checkpoint', '--message', 'Code before the base check', '--file', 'next.txt'], fake), 1).message, /needs its base check/)
+  assert.equal(git(p.work, 'rev-parse', 'HEAD'), before)
+  assert.equal(recordOf(p).state, 'blocked')
+})
+
 test('a checkpoint is refused while the plan waits for sign-off', () => {
   const p = project()
   const fake = services(p)

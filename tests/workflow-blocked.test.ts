@@ -15,6 +15,16 @@ test('checkpoint commits and pushes other work while blocked, and the block stay
   expect(w.state()?.blocked?.message).toBe('Which colour?')
 })
 
+test('checkpoint while blocked before the base check is refused as in developing, and nothing is committed', async ($, on) => {
+  const w = engine(on, { wf: { ...BLOCKED, baseCheck: undefined } })
+  await start($, w)
+  const r = await tool($, 'checkpoint', { message: 'Code before the base check', files: ['a.ts'] })
+  expect(r.isError).toBe(true)
+  expect(r.text).toContain('finishedInterview')
+  expect(w.commits.some(c => c.includes('Code before the base check'))).toBe(false)
+  expect(w.state()?.state).toBe('blocked')
+})
+
 test('checkpoint while blocked in review holds the commit for the review, as in review', async ($, on) => {
   const w = engine(on, { wf: { ...BLOCKED, previous: 'reviewing' } })
   await start($, w)
