@@ -14,7 +14,9 @@ fail() {
 [[ -d "$models" ]] || fail "the models folder $models does not exist."
 
 files=()
-while IFS= read -r -d '' file; do files+=("$file"); done < <(find "$models" -name '*.qnt' -print0 | sort -z)
+folders=("$models")
+[[ -d "$root/docs/formal/models" ]] && folders+=("$root/docs/formal/models")
+while IFS= read -r -d '' file; do files+=("$file"); done < <(find "${folders[@]}" -name '*.qnt' -print0 | sort -z)
 ((${#files[@]})) || fail "the models folder $models has no .qnt file."
 
 failed=0

@@ -50,6 +50,13 @@ for (const request of JSON.parse(process.env.NDEV_PROOF_FAKE_SHOTS || '[]')) {
 }
 log.shots = shots
 writeFileSync(process.env.NDEV_PROOF_FAKE_LOG, JSON.stringify(log))
+const grants = argv[argv.indexOf('--allowedTools') + 1].split(',')
+const tools = argv.includes('--bare') ? ['Bash', 'Read', 'Edit'] : ['Bash', 'Read', 'Edit', 'Write']
+const writable = tools.some(tool => grants.includes(tool + '(/' + process.env.NDEV_PROOF_VERDICT + ')'))
+if (mode !== 'silent' && !writable) {
+  console.log(JSON.stringify({ type: 'result', is_error: false, num_turns: 9, total_cost_usd: 0.4, permission_denials: [{ tool_name: 'Write' }], result: 'The verdict: ' + JSON.stringify({ head: plan.head, checks }) }))
+  process.exit(0)
+}
 if (mode !== 'silent') writeFileSync(process.env.NDEV_PROOF_VERDICT, JSON.stringify({ head: plan.head, checks }))
 if (mode === 'self-check') {
   const command = argv[argv.indexOf('--allowedTools') + 1].split(',').find(tool => tool.startsWith('Bash(node ')).slice(5, -1)
@@ -157,6 +164,19 @@ test('with an API key the agent runs bare, so the pull request cannot add hooks 
   const result = proofRun(repo, { env: { ANTHROPIC_API_KEY: 'test-key' } })
   assert.equal(result.status, 0, JSON.stringify(result.json))
   assert.ok(result.agent.argv.includes('--bare'))
+  assert.ok(result.agent.argv[result.agent.argv.indexOf('--allowedTools') + 1].split(',').includes(`Edit(/${join(repo.base, 'out/verdict.json')})`))
+  assert.match(result.agent.argv[1], /no Write tool, create it with the Edit tool/)
+})
+
+test('an agent that writes no verdict leaves each check not-run with a pointer to its output, saved once', t => {
+  const repo = repository(t, null, standard)
+  const result = proofRun(repo, { mode: 'silent' })
+  assert.equal(result.status, 1)
+  const output = join(repo.base, 'out/agent-output.txt')
+  for (const check of Object.values(result.json.error.details.checks).filter(check => check.state === 'not-run')) {
+    assert.equal(check.reason, `the agent ${join(repo.base, 'agent.mjs')} wrote no verdict to ${join(repo.base, 'out/verdict.json')}. Its output is in ${output}.`)
+  }
+  assert.match(readFileSync(output, 'utf8'), /"num_turns":4/)
 })
 
 test('the agent gets no GitHub token and no git auth header, and keeps the API key and what its self-check needs', t => {
@@ -193,7 +213,7 @@ test('a stale verdict in --out is not read when the agent writes none', t => {
 })
 
 for (const [mode, says] of [
-  ['crash', /exited 3: boom: the model is not available/],
+  ['crash', /exited 3\. Its output is in .*agent-output\.txt\.$/],
   ['silent', /wrote no verdict/],
   ['bad', /"checks\.code\.reason" is missing/],
 ]) {
@@ -204,6 +224,7 @@ for (const [mode, says] of [
     const { checks } = result.json.error.details
     assert.equal(checks.code.state, 'not-run')
     assert.match(checks.code.reason, says)
+    if (mode === 'crash') assert.equal(result.json.error.message.split('boom: the model is not available').length, 2, result.json.error.message)
   })
 }
 
@@ -398,6 +419,29 @@ test('the trivial tier shoots every configured route, whatever the budget of the
   assert.equal(result.status, 0, JSON.stringify(result.json))
   assert.deepEqual(matrixRoutes(repo.base, 1, 'web'), ['/', '/about', '/team'])
   assert.equal(result.json.result.checks.visual.state, 'pass')
+})
+
+test('snapshots whose publication fails leave the visual check not-run with the push error and its repair', t => {
+  const config = servers([freePort(), freePort()])
+  delete config.devServers.web.routes
+  const repo = repository(t, config, { 'web/index.html': '<p>web!</p>\n' }, serverFolders)
+  writeFileSync(join(repo.base, 'fake-gh.mjs'), FAKE_GH)
+  writeFileSync(join(repo.base, 'gh.sh'), `#!/bin/bash\nexec node ${join(repo.base, 'fake-gh.mjs')} "$@"\n`)
+  chmodSync(join(repo.base, 'gh.sh'), 0o755)
+  writeFileSync(join(repo.base, 'timeline.json'), JSON.stringify({ data: { repository: { pullRequest: { timelineItems: { nodes: [] } } } } }))
+  const clean = { ...process.env }
+  for (const name of ['GITHUB_BASE_REF', 'GITHUB_EVENT_PATH', 'GITHUB_ACTIONS', 'ANTHROPIC_API_KEY']) delete clean[name]
+  const result = spawnSync(executable, ['proof', 'run', '--pr', '5', '--base', 'main', '--body', join(repo.base, 'body.md'), '--out', join(repo.base, 'out'), '--json'], {
+    cwd: repo.root, encoding: 'utf8', timeout: 120_000,
+    env: { ...clean, NDEV_FLOW_GH: join(repo.base, 'gh.sh'), FAKE_GH_STATE: repo.base, GITHUB_REPOSITORY: 'o/r', NDEV_PROOF_COMMENTER: 'bot', NDEV_PROOF_AGENT: join(repo.base, 'no-agent'), NDEV_PROOF_MATRIX: matrix },
+  })
+  assert.ifError(result.error)
+  const json = JSON.parse(result.stdout)
+  assert.equal(result.status, 1, JSON.stringify(json))
+  assert.deepEqual(matrixRoutes(repo.base, 1, 'web'), ['/'])
+  const visual = json.error.details.checks.visual
+  assert.equal(visual.state, 'not-run')
+  assert.match(visual.reason, /^the snapshots were taken, and their publication failed: git ls-remote --heads origin \S+ exited \d+: [\s\S]*Repair: Check the origin remote and its credentials/)
 })
 
 test('the visual check is skipped, naming the changed UI files, when no dev server holds them', t => {
