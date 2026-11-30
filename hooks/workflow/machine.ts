@@ -51,7 +51,7 @@ export const needsPlanSignOff = (steering: Steering, level?: ProjectLevel) => st
 
 const VALID_NOW: Record<State, string> = {
   setup: 'started', interviewing: 'interview', planning: 'finishedPlan', developing: 'finishedDevelopment, after finishedInterview. For an issue that was closed with no change on this branch, done ends the workflow', hardening: 'finishedDevelopment, with the hardening evidence', developed: 'started, with an issue on this PR that is still in development', reviewing: 'finishedReview', ci: 'finishedChecks',
-  smoke: 'finishedSmoke', finishing: 'done, or finishedChecks when HEAD changed after its checks (for example, the base was merged into the PR branch)', revising: 'finishedRevision', blocked: 'unblocked', wait: 'none while a wait tool runs, and the human can end it with /unblock <message>. If no wait tool runs now, call started', done: 'checkpoint while the PR is open, or else followUp with issue_only',
+  smoke: 'finishedSmoke', finishing: 'done, or finishedChecks when HEAD changed after its checks (for example, the base was merged into the PR branch)', revising: 'finishedRevision', blocked: 'unblocked, or checkpoint for other work while the block stays', wait: 'none while a wait tool runs, and the human can end it with /unblock <message>. If no wait tool runs now, call started', done: 'checkpoint while the PR is open, or else followUp with issue_only',
 }
 
 const wrong = (position: Position, tool: string, mode?: Mode): Move => ({
@@ -225,6 +225,19 @@ const afterInterview = (mode: Mode): State => MACHINES[mode].afterInterview
 // Where a new workflow goes first: the interview when a human steers and the mode asks, else past it.
 const firstState = (mode: Mode, steering: Steering): State => (steering === 'interactive' && MACHINES[mode].interviews ? 'interviewing' : afterInterview(mode))
 
+// Model: models/workflow/issue_workflow.qnt#checkpointMove
+function checkpointMove(state: State, facts: Facts): Position | undefined {
+  // More work on an issue that had finished: it is in development again.
+  if (state === 'developed') return { state: reopenState(facts) }
+  if (state === 'developing' || state === 'hardening' || state === 'reviewing' || state === 'revising' || state === 'ci') return { state }
+  // Documents leave the tested code as it was, but a change that now holds them has a smoke test due.
+  if (state === 'finishing' && facts.docsOnly && facts.smoke) return { state: 'smoke' }
+  if (state === 'smoke' || state === 'finishing') return { state: facts.docsOnly ? state : 'ci' }
+  // The base can move under a PR that waits for a human. A new commit needs the checks again.
+  if (state === 'done' && facts.prOpen) return { state: 'ci' }
+  return undefined
+}
+
 export function afterTool(position: Position, tool: Tool, facts: Facts): Move {
   const { state } = position
   if (tool === 'followUpIssue') return position
@@ -232,6 +245,11 @@ export function afterTool(position: Position, tool: Tool, facts: Facts): Move {
   if (tool === 'waitEnded') return state === 'wait' && position.previous ? { state: position.previous } : wrong(position, tool, facts.mode)
   // Started can land in blocked with the interview still to come, and auto then gives it up.
   if (tool === 'setAuto' && state === 'blocked') return { state, previous: position.previous === 'interviewing' ? afterInterview(facts.mode) : position.previous }
+  if (tool === 'checkpoint' && state === 'blocked' && position.previous) {
+    const earlier = checkpointMove(position.previous, facts)
+    if (!earlier) return { refused: `Refused: checkpoint is not valid in the state "blocked", because the earlier state "${position.previous}" takes no commit. Nothing changed. The tool for this state is ${VALID_NOW.blocked}.` }
+    return { state: 'blocked', previous: earlier.state }
+  }
   if (state === 'blocked' || state === 'wait') return wrong(position, tool, facts.mode)
   if (tool === 'blocked') return state === 'done' ? wrong(position, tool, facts.mode) : { state: 'blocked', previous: state }
   if (tool === 'wait') return state === 'done' ? wrong(position, tool, facts.mode) : { state: 'wait', previous: state }
@@ -242,17 +260,7 @@ export function afterTool(position: Position, tool: Tool, facts: Facts): Move {
     if (state === 'done' || state === 'setup') return wrong(position, tool, facts.mode)
     return { state: PAST_DEVELOPMENT.includes(state) ? reopenState(facts) : state }
   }
-  if (tool === 'checkpoint') {
-    // More work on an issue that had finished: it is in development again.
-    if (state === 'developed') return { state: reopenState(facts) }
-    if (state === 'developing' || state === 'hardening' || state === 'reviewing' || state === 'revising' || state === 'ci') return { state }
-    // Documents leave the tested code as it was, but a change that now holds them has a smoke test due.
-    if (state === 'finishing' && facts.docsOnly && facts.smoke) return { state: 'smoke' }
-    if (state === 'smoke' || state === 'finishing') return { state: facts.docsOnly ? state : 'ci' }
-    // The base can move under a PR that waits for a human. A new commit needs the checks again.
-    if (state === 'done' && facts.prOpen) return { state: 'ci' }
-    return wrong(position, tool, facts.mode)
-  }
+  if (tool === 'checkpoint') return checkpointMove(state, facts) ?? wrong(position, tool, facts.mode)
   const front = MACHINES[facts.mode].moves[state]?.[tool]
   if (front) return front(facts)
   if (tool === 'finishedReview' && state === 'reviewing') return { state: 'ci' }
@@ -385,7 +393,7 @@ function stepText(state: State, facts: Pick<Facts, 'mode' | 'steering' | 'level'
     case 'revising':
       return 'Answer each piece of feedback that the reply names. Commit with checkpoint and reply on the PR. Then call finishedRevision.'
     case 'blocked':
-      return 'Wait for the human. When the human answers and that resolves the block, call unblocked with what changed.'
+      return 'Wait for the human. Other work can go on meanwhile: commit it with checkpoint, and the state stays blocked. If this session has a goal (/goal) that is not paused, call PauseGoal with what you need from the human, because a goal prompts you again at each turn end and does not wait for the human. When the human answers and that resolves the block, call unblocked with what changed.'
     case 'wait':
       return 'A wait tool holds this agent. When it answers, go on from the state it names.'
     case 'done':

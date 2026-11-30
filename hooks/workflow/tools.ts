@@ -418,11 +418,30 @@ async function answer($: EngineInterface, wf: Workflow, facts: Facts, detail: st
   return lines.join('\n')
 }
 
+type GoalCall = { result?: { condition?: string | null; paused?: boolean } } | { deny: string }
+
+async function pauseGoal($: EngineInterface, wf: Workflow, message: string): Promise<string | undefined> {
+  const repair = 'Repair: call PauseGoal with what you need from the human.'
+  try {
+    const goal = (await $.tool.call({ tool: 'GetGoal' } as never)) as GoalCall
+    if ('deny' in goal) return `The goal was not read, so it may prompt again at each turn end: GetGoal refused: ${goal.deny}. ${repair}`
+    const condition = goal.result?.condition
+    if (!condition || goal.result?.paused) return undefined
+    const paused = (await $.tool.call({ tool: 'PauseGoal', reason: `Issue #${wf.issue} is blocked: ${message}`.slice(0, 500) } as never)) as GoalCall
+    if ('deny' in paused) return `The goal "${condition}" did not pause, so it prompts again at each turn end: PauseGoal refused: ${paused.deny}. ${repair}`
+    return `The goal "${condition}" is paused until the human's next message.`
+  } catch (error) {
+    return `The goal did not pause: ${error instanceof Error ? error.message : String(error)}. ${repair}`
+  }
+}
+
 // Enters the blocked state: the persistent alert and the Orca flag reach the human.
 export async function enterBlocked($: EngineInterface, wf: Workflow, message: string, previous: State, tool: string): Promise<string[]> {
   const notes: string[] = []
   const alert = await raiseAlert($, wf.root, wf.issue, message)
   if (alert.problem) notes.push(`No persistent notification: ${alert.problem}`)
+  const goal = await pauseGoal($, wf, message)
+  if (goal) notes.push(goal)
   $.ui.notify(message, { title: `ndev: #${wf.issue} is blocked` })
   wf.blocked = { message, at: await $.clock.now(), group: alert.group, pid: alert.pid }
   moved(wf, tool, { state: 'blocked', previous }, wf.blocked.at)
@@ -434,8 +453,9 @@ export async function enterBlocked($: EngineInterface, wf: Workflow, message: st
 // Model: models/workflow/issue_workflow.qnt#watchdogBlocksStall
 export async function blockWorkflow($: EngineInterface, wf: Workflow, message: string): Promise<void> {
   if (wf.state === 'blocked' || wf.state === 'wait' || wf.state === 'done') return
-  await enterBlocked($, wf, message, wf.state, 'watchdog')
+  const notes = await enterBlocked($, wf, message, wf.state, 'watchdog')
   await saveWorkflow($, wf)
+  for (const note of notes) $.ui.toast(`workflow: ${labelOf(wf)} is blocked. ${note}`)
 }
 
 // advisory: the hack's commits, where fast-checks.sh only advises and pre-commit-check.sh waits for hardening.
@@ -1350,29 +1370,31 @@ async function checkpointOnce($: EngineInterface, c: Ctx): Promise<string> {
   if (!message) throw new Refuse('Refused: checkpoint needs a commit message.')
   const declared = declaredTypes(args)
   const facts = await factsFor($, wf.root, project, wf)
-  const prOpen = await isOpenAfterDone($, wf)
+  const at = wf.state === 'blocked' && wf.previous ? wf.previous : wf.state
+  const atStage = { ...wf, state: at }
+  const prOpen = await isOpenAfterDone($, atStage)
   legal(wf, 'checkpoint', { ...facts, prOpen })
-  const mergedPr = await mergedBeforeCheckpoint($, wf)
-  if (mergedPr) throw new Refuse(mergedRefusal(mergedPr, 'checkpoint', await head(wf.root, $), doneRoute(wf.state)))
-  refuseBeforeBaseCheck(wf, 'checkpoint', facts.mode)
+  const mergedPr = await mergedBeforeCheckpoint($, atStage)
+  if (mergedPr) throw new Refuse(mergedRefusal(mergedPr, 'checkpoint', await head(wf.root, $), doneRoute(at)))
+  refuseBeforeBaseCheck(atStage, 'checkpoint', facts.mode)
   havePr(wf, true)
   const before = await head(wf.root, $)
   // An issue that finished development holds its commit for the review of the PR, so this one must not push it.
   const holders: Workflow[] = []
   if (!wf.pr) for (const o of await prSiblings($, wf)) if (!o.pr && (o.state === 'developed' || holdsLocally(o.state, (await factsFor($, o.root, project, o)).mode))) holders.push(o)
-  const local = holdsLocally(wf.state, facts.mode)
-  const hold = holdsForReview(wf.state) || local || holders.length > 0
+  const local = holdsLocally(at, facts.mode)
+  const hold = holdsForReview(at) || local || holders.length > 0
   // With no files, a checkpoint only pushes a held commit, such as after a human skips the review.
   const held = (await git(wf.root, $, 'rev-parse', `origin/${wf.branch}`)).stdout.trim() !== before
-  if (!files.length && !held && !(wf.prTitle && wf.op?.tool === 'checkpoint')) throw new Refuse(`Refused: checkpoint needs the files to commit, each by name.${wf.state === 'reviewing' ? ' With nothing more to commit, finishedReview goes on.' : ''}`)
-  if (!files.length && local) throw new Refuse(`Refused: ${labelOf(wf)} is ${wf.state === 'hardening' ? 'in hardening' : 'in the hack'}, so its commits stay on this computer until the review, and checkpoint with no files does not push commit ${before.slice(0, 8)}. Nothing was pushed. Repair: ${LOCAL_PUSH_ROUTES(wf.state)}`)
+  if (!files.length && !held && !(wf.prTitle && wf.op?.tool === 'checkpoint')) throw new Refuse(`Refused: checkpoint needs the files to commit, each by name.${at === 'reviewing' ? ' With nothing more to commit, finishedReview goes on.' : ''}`)
+  if (!files.length && local) throw new Refuse(`Refused: ${labelOf(wf)} is ${at === 'hardening' ? 'in hardening' : 'in the hack'}, so its commits stay on this computer until the review, and checkpoint with no files does not push commit ${before.slice(0, 8)}. Nothing was pushed. Repair: ${LOCAL_PUSH_ROUTES(at)}`)
   if (!files.length && hold) {
-    const why = holdsForReview(wf.state) ? `issue #${wf.issue} is in the state "${wf.state}"` : `${holders.map(o => `#${o.issue}`).join(', ')} on this PR finished development and holds a commit for the review`
-    throw new Refuse(`Refused: ${why}, so commit ${before.slice(0, 8)} is held for the review, and checkpoint with no files does not push it. Nothing was pushed. Repair: ${reviewPushRoutes(holdsForReview(wf.state) ? wf.state : 'developed')}`)
+    const why = holdsForReview(at) ? `issue #${wf.issue} is in the state "${at}"` : `${holders.map(o => `#${o.issue}`).join(', ')} on this PR finished development and holds a commit for the review`
+    throw new Refuse(`Refused: ${why}, so commit ${before.slice(0, 8)} is held for the review, and checkpoint with no files does not push it. Nothing was pushed. Repair: ${reviewPushRoutes(holdsForReview(at) ? at : 'developed')}`)
   }
-  const advisory = !!MACHINES[facts.mode].localOnly?.includes(wf.state)
+  const advisory = !!MACHINES[facts.mode].localOnly?.includes(at)
   const notes = await commitAndPush($, wf, 'checkpoint', message, files, !hold, declared, advisory)
-  if (local) notes.push(`Committed ${(await head(wf.root, $)).slice(0, 8)} on this computer only: ${wf.state === 'hardening' ? 'hardening' : 'the hack'} pushes nothing, and no CI runs.`)
+  if (local) notes.push(`Committed ${(await head(wf.root, $)).slice(0, 8)} on this computer only: ${at === 'hardening' ? 'hardening' : 'the hack'} pushes nothing, and no CI runs.`)
   if (holders.length) notes.push(`This commit is held and not pushed, because ${holders.map(o => `#${o.issue}`).join(', ')} on this PR ${holders.some(o => o.state !== 'developed') ? 'holds its commits for the review' : 'finished development and holds a commit for the review'}.`)
   addTypes(wf, declared)
   const unread = await readChangeTypes($, wf)

@@ -77,6 +77,7 @@ export const engine = (on: On, opts: Opts = {}) => {
     probeLimits: [] as (number | undefined)[], issueReadMs: 0, editFails: '', rmFails: '', failRead: undefined as ((path: string) => boolean) | undefined, onRead: undefined as ((path: string) => void | Promise<void>) | undefined, sleepYields: false, onSleep: undefined as ((seconds: number) => void) | undefined, clockSleeps: 0, staleSaves: 0, staleSaveMs: 0, saves: 0, failWrite: undefined as ((path: string) => boolean) | undefined, sleepAdvances: false, sleepDrift: [] as number[], sleepAborts: 0, sleepFails: '', immediate: [] as string[], probe: undefined as ((argv: string[]) => Promise<{ exitCode: number; stdout?: string; stderr?: string }> | { exitCode: number; stdout?: string; stderr?: string }) | undefined, probes: [] as string[],
     duringDiff: undefined as (() => Promise<unknown>) | undefined, duringTurnEnd: undefined as (() => Promise<unknown>) | undefined, diffFails: '', orcaGone: false, orcaReachable: true, pageUrl: undefined as string | undefined, pageWidth: undefined as number | undefined, viewportWidth: 0, viewportHeight: 0, pageHeight: undefined as number | undefined, innerScroller: undefined as { element: string; height: number; total: number } | undefined, stuckAt: undefined as number | undefined, scrollY: 0, scrolls: [] as number[], shotsAt: [] as number[], orcaVersion: '1.4.274', loadingImages: 0, sameImages: false, cmpFails: '', dark: false, cpFails: '',
     merging: undefined as string | undefined, unchanged: [] as string[], removed: [] as string[], renamedFrom: [] as string[], committedGone: [] as string[], fromBase: [] as string[], checkEnv: {} as Record<string, Record<string, string> | undefined>,
+    goal: null as { condition: string; paused?: boolean } | null, goalDeny: '',
     originHead: 'origin/main', githubBase: 'main', defaultBranchFails: '', branchPrs: [] as { number: number; state: string; merged: boolean }[],
     ops: new Set<string>(), pushFails: '', pushMs: 0, guardTimeout: '', hookOutput: '', leaseOk: false, remoteOnly: ['cccc9'] as string[], replaced: [] as string[], leases: [] as string[], noOpenPr: false, prNewFails: '', prBodies: [] as string[], diffText: '', commitAt: -3_600_000, commitIso: '2026-11-01T00:00:00Z', commitUnknown: false, workflowsDir: false, blobSize: '', promptFails: false, comments: [] as unknown[], commitDirs: [] as (string | undefined)[], duringSpawn: undefined as (() => void) | undefined,
   }
@@ -99,6 +100,7 @@ export const engine = (on: On, opts: Opts = {}) => {
   const timers: (() => void)[] = []
   const statuses: (string | undefined)[] = []
   const copies: string[] = []
+  const goalPauses: string[] = []
 
   const commandNames: string[] = []
   on('command.register', (_, e) => {
@@ -125,6 +127,13 @@ export const engine = (on: On, opts: Opts = {}) => {
   // The turn-end handlers that run before the workflow's own (fix-all-prs, walk-doc, dead waits) run after this one.
   on('turn.complete', async () => { const hold = s.duringTurnEnd; s.duringTurnEnd = undefined; if (hold) await hold(); return { text: 'text' } as never })
   for (const name of ['Edit', 'Bash'] as const) on('tool.call', { tool: name }, () => ({ result: 'ok' }) as never)
+  on('tool.call', { tool: 'GetGoal' }, () => ({ result: { condition: s.goal?.condition ?? null, paused: s.goal?.paused ?? false } }) as never)
+  on('tool.call', { tool: 'PauseGoal' }, (_, e) => {
+    if (s.goalDeny) return { deny: s.goalDeny } as never
+    goalPauses.push(String((e as { reason?: unknown }).reason))
+    if (s.goal) s.goal = { ...s.goal, paused: true }
+    return { result: { condition: s.goal?.condition ?? '' } } as never
+  })
   on('prompt.compose', () => ({ sections: [] }))
   on('prompt.read', () => ({ value: { text: s.draft, cursor: 0 } }))
   on('prompt.submit', (_, e) => { if (s.promptFails) throw new Error('refused by the host'); prompts.push(e.text); return { text: e.text } })
@@ -506,7 +515,7 @@ export const engine = (on: On, opts: Opts = {}) => {
     return carrier && carrier.state !== 'developing' ? carrier : own
   }
   liveFiles = files
-  return { commandNames, s, spawns, modelCalls, issueAsks, fills, orcaCalls, copies, gh, ready, prompts, toasts, compacts, pushes, commits, alerts, merges, steps, submodules, files, state, prRecord, issueRecord, timers, statuses }
+  return { commandNames, s, goalPauses, spawns, modelCalls, issueAsks, fills, orcaCalls, copies, gh, ready, prompts, toasts, compacts, pushes, commits, alerts, merges, steps, submodules, files, state, prRecord, issueRecord, timers, statuses }
 }
 export type W = ReturnType<typeof engine>
 

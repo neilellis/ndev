@@ -98,10 +98,33 @@ test('blocked refuses when already blocked or done, and unblocked refuses when n
 })
 
 test('no phase tool moves a blocked workflow', () => {
-  for (const tool of ['finishedDevelopment', 'checkpoint', 'done'] as Tool[]) {
+  for (const tool of ['finishedDevelopment', 'done'] as Tool[]) {
     const r = afterTool({ state: 'blocked', previous: 'developing' }, tool, facts())
     expect((r as { refused: string }).refused).toContain('unblocked')
   }
+})
+
+test('a checkpoint in blocked commits other work and the question stays open', () => {
+  expect(afterTool({ state: 'blocked', previous: 'developing' }, 'checkpoint', facts())).toEqual({ state: 'blocked', previous: 'developing' })
+  expect(afterTool({ state: 'blocked', previous: 'revising' }, 'checkpoint', facts())).toEqual({ state: 'blocked', previous: 'revising' })
+  expect(afterTool({ state: 'blocked', previous: 'finishing' }, 'checkpoint', facts())).toEqual({ state: 'blocked', previous: 'ci' })
+  expect(afterTool({ state: 'blocked', previous: 'developed' }, 'checkpoint', facts({ planned: true }))).toEqual({ state: 'blocked', previous: 'developing' })
+})
+
+test('a checkpoint in blocked is refused where the earlier state takes none', () => {
+  for (const previous of ['planning', 'interviewing', 'setup'] as State[]) {
+    const r = afterTool({ state: 'blocked', previous }, 'checkpoint', facts())
+    expect((r as { refused: string }).refused).toContain(`"${previous}"`)
+  }
+  expect('refused' in afterTool({ state: 'blocked', previous: 'done' }, 'checkpoint', facts())).toBe(true)
+  expect(afterTool({ state: 'blocked', previous: 'done' }, 'checkpoint', facts({ prOpen: true }))).toEqual({ state: 'blocked', previous: 'ci' })
+  expect('refused' in afterTool({ state: 'wait', previous: 'developing' }, 'checkpoint', facts())).toBe(true)
+})
+
+test('the step of blocked names checkpoint for other work and PauseGoal for a goal', () => {
+  const step = nextStep('blocked', facts())
+  expect(step).toContain('checkpoint')
+  expect(step).toContain('PauseGoal')
 })
 
 test("followUp('this_agent') sends a state past development back to developing", () => {
