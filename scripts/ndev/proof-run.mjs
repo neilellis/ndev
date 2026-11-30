@@ -15,6 +15,8 @@ import { serveTools, snapshotTools } from './proof-tools.mjs'
 const SKILL = join(releaseRoot, 'skills/proof/SKILL.md')
 const CLI = join(releaseRoot, 'scripts/cli.mjs')
 const AGENT_TIMEOUT = 3_600_000
+const SHOOT_TIMEOUT = '1800000'
+const KILL_GRACE = 10_000
 const ghScript = () => process.env.NDEV_FLOW_GH || join(releaseRoot, 'scripts/github/gh.sh')
 const PROVEN_COMMIT = 'oid checkSuites(last: 20) { nodes { checkRuns(last: 5, filterBy: { checkName: "ndev proof", conclusions: [SUCCESS] }) { nodes { conclusion completedAt } } } }'
 const PROVEN_QUERY = `query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { timelineItems(last: 100, itemTypes: [PULL_REQUEST_COMMIT, HEAD_REF_FORCE_PUSHED_EVENT]) { nodes { __typename ... on PullRequestCommit { commit { ${PROVEN_COMMIT} } } ... on HeadRefForcePushedEvent { beforeCommit { ${PROVEN_COMMIT} } afterCommit { ${PROVEN_COMMIT} } } } } } } }`
@@ -58,7 +60,7 @@ function judgedVisual(visual, ledger) {
   if (visual?.state !== 'pass') return visual
   const failed = ledger.find(entry => entry.outcome === 'failed')
   if (failed) return { state: 'not-run', reason: `the agent passed the visual check, and the ${blocked(failed)}` }
-  if (!ledger.some(entry => entry.outcome === 'shot')) {
+  if (!ledger.some(entry => entry.outcome === 'shot' && entry.cells > 0)) {
     const refused = ledger.filter(entry => entry.outcome === 'refused').map(entry => entry.error)
     return { state: 'not-run', reason: `the agent passed the visual check, and the agent took no snapshot${refused.length > 0 ? `; refused: ${refused.join(' ')}` : ''}. Repair: the agent must snapshot the pages that the change affects with ndev proof shoot; run ndev proof run again.` }
   }
@@ -143,7 +145,7 @@ function toolsPrompt(planned, settings) {
   return [
     `The visual check is yours to plan. List the pages of each dev server, with the ones the change touches: ${toolCommands[0]} --base ${planned.base}. The routes in .ndev.json are hints, not the list.`,
     `Snapshot the pages that the change affects: ${toolCommands[1]} --server <name> --routes /a,/b --reason "<which changed file shows on these pages>" [--viewports ${settings.viewports.map(viewport => viewport.name).join(',')}] [--schemes ${settings.schemes.join(',')}]. The harness starts the dev server, compares each page with the base, and prints the path of each image: Read them.`,
-    `Budget: ${budget.maxRoutes} routes, ${budget.maxCells} cells and ${budget.maxCalls} calls in all. A refused request exits 2 with a repair line and costs no call. A visual pass with no snapshot, or after a failed snapshot, becomes not-run.`,
+    `Budget: ${budget.maxRoutes} routes, ${budget.maxCells} cells and ${budget.maxCalls} calls in all. A cell is one route at one viewport and scheme on the head; the harness also takes it on the base. A snapshot call can take minutes, so give it time to end. A refused request exits 2 with a repair line and costs no call. A visual pass with no snapshot, or after a failed snapshot, becomes not-run.`,
   ]
 }
 
@@ -170,18 +172,22 @@ function spawned(executable, argv, { cwd, env, timeout }) {
     let stdout = ''
     let stderr = ''
     let stopped = false
+    let killer
     const timer = setTimeout(() => {
       stopped = true
       child.kill('SIGTERM')
+      killer = setTimeout(() => child.kill('SIGKILL'), KILL_GRACE)
     }, timeout)
     child.stdout.setEncoding('utf8').on('data', chunk => { stdout += chunk })
     child.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk })
     child.on('error', error => {
       clearTimeout(timer)
+      clearTimeout(killer)
       resolve({ status: error.code === 'ENOENT' ? 127 : 1, stdout, stderr: `${stderr}${error.message}` })
     })
     child.on('close', (code, signal) => {
       clearTimeout(timer)
+      clearTimeout(killer)
       resolve({ status: stopped ? 124 : code ?? 1, stdout, stderr: [stderr, stopped && `stopped after ${timeout} ms`, signal && `Signal ${signal}`].filter(Boolean).join('\n') })
     })
   })
@@ -201,7 +207,7 @@ async function agentVerdict(root, planned, files, settings, tools) {
   const allowed = ['Read', 'Grep', 'Glob', `Write(/${files.verdict})`, ...git.map(command => `Bash(${command})`), `Bash(${selfCheck(files)})`, ...(tools ? toolCommands.map(command => `Bash(${command}:*)`) : [])]
   const isolation = ['--setting-sources', 'user', '--strict-mcp-config', ...(process.env.ANTHROPIC_API_KEY ? ['--bare'] : [])]
   const argv = ['-p', prompt(planned, files, settings), ...isolation, '--output-format', 'json', '--max-turns', String(limit.turns), '--max-budget-usd', String(limit.budget), '--allowedTools', allowed.join(',')]
-  const env = { ...agentEnv(process.env), NDEV_PROOF_VERDICT: files.verdict, NDEV_PROOF_PLAN: files.plan, NDEV_PROOF_EVIDENCE: files.evidence, ...(tools ? { NDEV_PROOF_TOOLS: tools.address } : {}) }
+  const env = { ...agentEnv(process.env), NDEV_PROOF_VERDICT: files.verdict, NDEV_PROOF_PLAN: files.plan, NDEV_PROOF_EVIDENCE: files.evidence, ...(tools ? { NDEV_PROOF_TOOLS: tools.address, BASH_DEFAULT_TIMEOUT_MS: SHOOT_TIMEOUT, BASH_MAX_TIMEOUT_MS: SHOOT_TIMEOUT } : {}) }
   const result = await spawned(executable, argv, { cwd: root, env, timeout: AGENT_TIMEOUT })
   let stats = null
   try {
@@ -255,7 +261,7 @@ export async function proofRun(root, values) {
   let verdict
   rmSync(files.verdict, { force: true })
   if (planned.tier === 'trivial') {
-    if (tools) for (const request of mechanicalRequests(root, planned, base)) await tools.handle(request)
+    if (tools) for (const request of mechanicalRequests(root, planned, base)) await tools.unbudgeted(request)
     verdict = mechanical(planned, found, tools && visualFromLedger(tools.ledger, tools.cells))
   } else {
     if (process.env.GITHUB_ACTIONS === 'true' && !process.env.ANTHROPIC_API_KEY) throw new CliError(2, `The ${planned.tier} tier runs the Proof agent, and in GitHub Actions it needs ANTHROPIC_API_KEY so that it runs with --bare and never reads the instructions of the pull request.`, { repair: 'gh secret set ANTHROPIC_API_KEY, and pass it to the step as env ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}' })

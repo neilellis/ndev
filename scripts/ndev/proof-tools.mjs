@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto'
+import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { createConnection, createServer } from 'node:net'
 import { join } from 'node:path'
 
@@ -6,8 +6,10 @@ import { CliError } from './common.mjs'
 import { devServers } from './dev-servers.mjs'
 import { routeProblem } from './proof-routes.mjs'
 import { capture, cellsOf } from './proof-snapshots.mjs'
+import { slug } from '../../skills/responsive-check/scripts/responsive-lib.mjs'
 
 const REASON_LIMIT = 500
+const REQUEST_LIMIT = 65_536
 const list = value => typeof value === 'string' ? value.split(',').map(entry => entry.trim()).filter(Boolean) : value
 
 class Refusal extends Error {
@@ -17,15 +19,22 @@ class Refusal extends Error {
   }
 }
 
-function checked(request, { root, settings, ledger }) {
+function checked(request, { root, settings, ledger, budgeted }) {
   const servers = devServers(root).servers
   if (typeof request.server !== 'string' || !servers[request.server]) {
     throw new Refusal(`No dev server is named ${request.server ?? '(none)'} in .ndev.json. Listed: ${Object.keys(servers).join(', ') || 'none'}.`, 'Pass a listed server with --server <name>; ndev proof routes lists them.')
   }
-  const routes = list(request.routes)
-  if (!Array.isArray(routes) || routes.length === 0) throw new Refusal('Give the routes to snapshot with --routes /a,/b.', 'ndev proof routes lists the pages of each dev server and the configured routes.')
-  const problem = routes.map(routeProblem).find(Boolean)
+  const listed = list(request.routes)
+  if (!Array.isArray(listed) || listed.length === 0) throw new Refusal('Give the routes to snapshot with --routes /a,/b.', 'ndev proof routes lists the pages of each dev server and the configured routes.')
+  const problem = listed.map(routeProblem).find(Boolean)
   if (problem) throw new Refusal(`Refused: ${problem}.`, 'Give concrete paths that the dev server serves; ndev proof routes lists its pages.')
+  const routes = [...new Set(listed)]
+  const folders = new Map()
+  for (const route of routes) {
+    const folder = slug(route)
+    if (folders.has(folder)) throw new Refusal(`Refused: ${folders.get(folder)} and ${route} would share the image folder ${folder}.`, 'Snapshot one of them in this request, and the other in a request of its own.')
+    folders.set(folder, route)
+  }
   const reason = typeof request.reason === 'string' ? request.reason.trim() : ''
   if (reason === '') throw new Refusal('Give the reason for this snapshot with --reason "<which changed file shows on these pages>".', 'Add --reason, in one sentence.')
   if (reason.length > REASON_LIMIT) throw new Refusal(`The reason is ${reason.length} characters, and the limit is ${REASON_LIMIT}.`, 'Give the reason in one sentence.')
@@ -35,6 +44,7 @@ function checked(request, { root, settings, ledger }) {
   } catch (error) {
     throw new Refusal(error.message, error.repair)
   }
+  if (!budgeted) return { server: request.server, routes, reason, cells }
   const budget = settings.snapshots
   const raise = key => `Choose fewer, or raise proof.snapshots.${key} in .ndev.json on the base branch.`
   const ran = ledger.filter(entry => entry.outcome !== 'refused')
@@ -50,7 +60,7 @@ export function snapshotTools({ root, out, base, settings }) {
   const ledger = []
   const cells = []
   const folder = join(out, 'snapshots')
-  async function handle(request) {
+  async function run(request, budgeted) {
     const call = ledger.length + 1
     const shown = {
       server: String(request?.server ?? ''), routes: (Array.isArray(list(request?.routes)) ? list(request.routes) : []).map(String),
@@ -59,7 +69,7 @@ export function snapshotTools({ root, out, base, settings }) {
     }
     let valid
     try {
-      valid = checked(request ?? {}, { root, settings, ledger })
+      valid = checked(request ?? {}, { root, settings, ledger, budgeted })
     } catch (error) {
       if (!(error instanceof Refusal)) throw error
       const entry = { call, ...shown, outcome: 'refused', cells: 0, findings: 0, error: error.message, repair: error.repair }
@@ -80,20 +90,30 @@ export function snapshotTools({ root, out, base, settings }) {
       return entry
     }
   }
-  return { handle, ledger, cells, folder }
+  return { handle: request => run(request, true), unbudgeted: request => run(request, false), ledger, cells, folder }
 }
 
 export async function serveTools(tools) {
   const token = randomBytes(24).toString('hex')
+  const expected = Buffer.from(token)
+  const sockets = new Set()
   let queue = Promise.resolve()
   const server = createServer(socket => {
     let buffer = ''
+    sockets.add(socket)
+    socket.on('close', () => sockets.delete(socket))
     socket.setEncoding('utf8')
     socket.on('error', () => socket.destroy())
     socket.on('data', chunk => {
       buffer += chunk
       const end = buffer.indexOf('\n')
-      if (end === -1) return
+      if (end === -1) {
+        if (Buffer.byteLength(buffer) > REQUEST_LIMIT) {
+          buffer = ''
+          socket.end(`${JSON.stringify({ error: `The request is over ${REQUEST_LIMIT} bytes.` })}\n`)
+        }
+        return
+      }
       const line = buffer.slice(0, end)
       buffer = ''
       let message
@@ -103,7 +123,8 @@ export async function serveTools(tools) {
         socket.end(`${JSON.stringify({ error: 'The request is not JSON.' })}\n`)
         return
       }
-      if (message.token !== token) {
+      const given = Buffer.from(typeof message?.token === 'string' ? message.token : '')
+      if (given.length !== expected.length || !timingSafeEqual(given, expected)) {
         socket.end(`${JSON.stringify({ error: 'The request has the wrong token.' })}\n`)
         return
       }
@@ -121,7 +142,10 @@ export async function serveTools(tools) {
   return {
     address,
     close: () => new Promise(resolve => {
-      queue.finally(() => server.close(() => resolve()))
+      queue.finally(() => {
+        server.close(() => resolve())
+        for (const socket of sockets) socket.destroy()
+      })
     }),
   }
 }

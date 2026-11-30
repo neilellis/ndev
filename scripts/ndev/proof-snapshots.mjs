@@ -32,6 +32,7 @@ export function cellsOf(settings, { viewports, schemes } = {}) {
   const pick = (kind, listed, wanted) => {
     if (!wanted) return listed
     const names = listed.map(entry => entry.name ?? entry)
+    if (wanted.length === 0) throw new CliError(2, `Choose at least one ${kind}. Listed: ${names.join(', ')}.`, { repair: `Pass --${kind}s with listed names, or leave it out for all of them.` })
     const unknown = wanted.filter(name => !names.includes(name))
     if (unknown.length > 0) throw new CliError(2, `No ${kind} is named ${unknown.join(', ')}. Listed: ${names.join(', ')}.`, { repair: `Pass listed ${kind}s, or add them to "proof.${kind}s" in .ndev.json on the base branch.` })
     return listed.filter(entry => wanted.includes(entry.name ?? entry))

@@ -243,6 +243,9 @@ test('the routes that the agent chooses are what gets snapshotted, and the verdi
   assert.deepEqual(tools.map(tool => tool.match(/ proof (\w+)/)[1]), ['report', 'routes', 'shoot'])
   assert.ok(tools.slice(1).every(tool => tool.endsWith(':*)')), tools.join(' '))
   assert.match(result.agent.argv[1], /proof shoot --server <name> --routes/)
+  assert.equal(result.agent.env.BASH_DEFAULT_TIMEOUT_MS, '1800000')
+  assert.equal(result.agent.env.BASH_MAX_TIMEOUT_MS, '1800000')
+  assert.match(result.agent.argv[1], /A snapshot call can take minutes/)
   const [shot] = result.agent.shots
   assert.equal(shot.status, 0, shot.output)
   assert.match(shot.output, new RegExp(`${join(repo.base, 'out/snapshots/1/head/web/shots/settings/phone-light.jpg').replaceAll('/', '\\/')}`))
@@ -290,6 +293,28 @@ test('the harness refuses a bad or over-budget snapshot request with a repair li
   assert.deepEqual(verdict.snapshots.map(entry => entry.outcome), ['refused', 'refused', 'refused', 'refused', 'refused', 'refused', 'shot', 'shot', 'refused'])
   assert.ok(verdict.snapshots.filter(entry => entry.outcome === 'refused').every(entry => entry.error && entry.repair), JSON.stringify(verdict.snapshots))
   assert.match(result.json.result.body, /\| web \| \/posts\/&#91;id&#93; \| .* \| the post page \| refused: /)
+})
+
+test('the harness refuses an empty selection and routes whose images would share a folder, and shoots a repeated route once', t => {
+  const config = servers([freePort(), freePort()])
+  const repo = repository(t, config, webChange, serverFolders)
+  const requests = [
+    shoot('web', '/', 'no viewport', '--viewports', ','),
+    shoot('web', '/', 'no scheme', '--schemes', ','),
+    shoot('web', '/a-b,/a/b', 'two routes with one image folder'),
+    shoot('web', '/,/', 'home twice', '--viewports', 'phone', '--schemes', 'light'),
+  ]
+  const result = proofRun(repo, { env: { NDEV_PROOF_MATRIX: matrix, NDEV_PROOF_FAKE_SHOTS: JSON.stringify(requests) } })
+  const shots = result.agent.shots
+  assert.deepEqual(shots.map(entry => entry.status), [2, 2, 2, 0], JSON.stringify(shots))
+  assert.match(shots[0].output, /Choose at least one viewport\. Listed: phone, tablet, desktop\./)
+  assert.match(shots[1].output, /Choose at least one scheme\. Listed: light, dark\./)
+  assert.match(shots[2].output, /\/a-b and \/a\/b would share the image folder a-b/)
+  for (const shot of shots.slice(0, 3)) assert.match(shot.output, /Repair: /)
+  assert.deepEqual(matrixRoutes(repo.base, 4, 'web'), ['/'])
+  const verdict = JSON.parse(readFileSync(join(repo.base, 'out/verdict.json'), 'utf8'))
+  assert.deepEqual(verdict.snapshots.at(-1).routes, ['/'])
+  assert.equal(verdict.snapshots.at(-1).cells, 1)
 })
 
 test('a snapshot that fails leaves the visual check not-run with the error and its repair, though the agent passed it', t => {
@@ -362,6 +387,16 @@ test('the trivial tier snapshots / when .ndev.json lists no routes and no page c
   const result = proofRun(repo, { env: { NDEV_PROOF_MATRIX: matrix } })
   assert.equal(result.status, 0, JSON.stringify(result.json))
   assert.deepEqual(matrixRoutes(repo.base, 1, 'web'), ['/'])
+  assert.equal(result.json.result.checks.visual.state, 'pass')
+})
+
+test('the trivial tier shoots every configured route, whatever the budget of the agent', t => {
+  const config = { ...servers([freePort(), freePort()], { web: '/,/about,/team' }), proof: { snapshots: { maxRoutes: 1, maxCells: 1, maxCalls: 1 } } }
+  config.devServers.web.routes = ['/', '/about', '/team']
+  const repo = repository(t, config, { 'web/index.html': '<p>web!</p>\n' }, serverFolders)
+  const result = proofRun(repo, { env: { NDEV_PROOF_MATRIX: matrix } })
+  assert.equal(result.status, 0, JSON.stringify(result.json))
+  assert.deepEqual(matrixRoutes(repo.base, 1, 'web'), ['/', '/about', '/team'])
   assert.equal(result.json.result.checks.visual.state, 'pass')
 })
 
