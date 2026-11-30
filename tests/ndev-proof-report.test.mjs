@@ -76,7 +76,7 @@ function report(base, { plan = planOf(), verdict, evidence = EVIDENCE, grid, arg
   if (evidence !== null) argv.push('--evidence', write(base, 'evidence.json', evidence))
   if (grid !== undefined) argv.push('--grid', write(base, 'grid.md', grid))
   const clean = { ...process.env }
-  for (const name of ['GITHUB_ACTIONS', 'GITHUB_REPOSITORY', 'NDEV_PROOF_COMMENTER', 'FAKE_GH_CHECKS_403']) delete clean[name]
+  for (const name of ['GITHUB_ACTIONS', 'GITHUB_REPOSITORY', 'GITHUB_STEP_SUMMARY', 'NDEV_PROOF_COMMENTER', 'FAKE_GH_CHECKS_403']) delete clean[name]
   const result = spawnSync(executable, [...argv, '--json'], {
     cwd: base, encoding: 'utf8', timeout: 60_000,
     env: { ...clean, NDEV_FLOW_GH: join(base, 'gh.sh'), FAKE_GH_STATE: base, GITHUB_REPOSITORY: 'o/r', ...env },
@@ -265,4 +265,32 @@ test('report refuses to run without --pr or --local', t => {
   const result = report(base, { verdict: passing(), args: [] })
   assert.equal(result.status, 2)
   assert.match(result.json.error.message, /--pr <n> or --local/)
+})
+
+test('in GitHub Actions a skipped run says in the job summary that the green job is not a pass', t => {
+  const base = setup(t)
+  const summary = join(base, 'step-summary.md')
+  const result = report(base, { plan: planOf({ skip: { reason: 'the pull request is a draft' } }), env: { GITHUB_STEP_SUMMARY: summary } })
+  assert.equal(result.status, 0, JSON.stringify(result.json))
+  const text = readFileSync(summary, 'utf8')
+  assert.match(text, /^## ndev proof skipped$/m)
+  assert.match(text, /Proof skipped a{12}: the pull request is a draft\./)
+  assert.match(text, /not a pass/)
+  assert.match(text, /Require the check run `ndev proof`, not this job\./)
+})
+
+test('a run that is not skipped writes no job summary', t => {
+  const base = setup(t)
+  const summary = join(base, 'step-summary.md')
+  const result = report(base, { verdict: passing(), env: { GITHUB_STEP_SUMMARY: summary } })
+  assert.equal(result.status, 0, JSON.stringify(result.json))
+  assert.ok(!existsSync(summary), 'a run that is not skipped wrote a job summary')
+})
+
+test('a local skipped run writes no job summary, because it posts no check run', t => {
+  const base = setup(t)
+  const summary = join(base, 'step-summary.md')
+  const result = report(base, { plan: planOf({ skip: { reason: 'the pull request is a draft' } }), args: ['--local'], env: { GITHUB_STEP_SUMMARY: summary } })
+  assert.equal(result.status, 0, JSON.stringify(result.json))
+  assert.ok(!existsSync(summary), 'a local run wrote a job summary')
 })

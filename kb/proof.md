@@ -34,4 +34,5 @@ The visual check starts only the dev servers whose `cwd` holds a changed UI file
 
 - Never add the opt-out label (`no-proof` by default) or turn off a check to make Proof pass. Only a human opts out.
 - Proof reads its settings from the base branch. A change to `proof` in `.ndev.json` takes effect after it merges.
+- Only the check run `ndev proof` holds the result. The job `ndev proof run` ends green when Proof skips the pull request, so a green job is not a pass.
 - The judging agent follows `skills/proof/SKILL.md`. Do not edit the verdict or the plan by hand.
