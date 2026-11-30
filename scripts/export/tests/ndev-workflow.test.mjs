@@ -1729,6 +1729,16 @@ test('a checkpoint while blocked commits and pushes other work, and the block st
   assert.equal(wf.blocked.message, 'Need the API key')
 })
 
+test('a checkpoint is refused while the plan waits for sign-off', () => {
+  const p = project()
+  const fake = services(p)
+  setRecord(p, { mode: 'heavy', steering: 'interactive', state: 'blocked', previous: 'developing', blocked: { message: 'Sign off the plan', at: Date.now(), group: 'plan' }, history: [{ at: Date.now(), tool: 'finishedPlan', from: 'planning', to: 'blocked' }] })
+  const before = git(p.work, 'rev-parse', 'HEAD')
+  assert.match(refusal(cli(p, ['checkpoint', '--message', 'Code before sign-off', '--file', 'next.txt'], fake), 1).message, /sign-off/)
+  assert.equal(git(p.work, 'rev-parse', 'HEAD'), before)
+  assert.equal(recordOf(p).state, 'blocked')
+})
+
 test('an unblock from a terminal leaves the workflow to the agent session that owns it', () => {
   const p = project()
   const fake = services(p)

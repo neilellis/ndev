@@ -25,6 +25,19 @@ test('checkpoint while blocked in review holds the commit for the review, as in 
   expect(w.state()?.previous).toBe('reviewing')
 })
 
+test('checkpoint is refused while the plan waits for sign-off, and nothing is committed', async ($, on) => {
+  const w = engine(on, { wf: { state: 'planning' }, config: { mode: 'heavy', steering: 'interactive' }, files: { '/proj/plan.md': 'The plan.\n\nTest entry point: the public tool.\n' } })
+  await start($, w)
+  expect((await tool($, 'finishedPlan', { markdown_file: '/proj/plan.md' })).isError).toBe(false)
+  expect(w.state()?.state).toBe('blocked')
+  const commits = w.commits.length
+  const r = await tool($, 'checkpoint', { message: 'Code before sign-off', files: ['a.ts'] })
+  expect(r.isError).toBe(true)
+  expect(r.text).toContain('sign-off')
+  expect(w.commits.length).toBe(commits)
+  expect(w.state()?.state).toBe('blocked')
+})
+
 test('blocked pauses an active goal with the question, so the goal does not prompt again', async ($, on) => {
   const w = engine(on, { wf: { state: 'developing' } })
   await start($, w)

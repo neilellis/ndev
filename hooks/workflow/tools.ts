@@ -20,7 +20,7 @@ import { CHANGE_MAP_LIMIT, buildChangeMap, changeMapBlock, withChangeBlock } fro
 import { takeScreenshots } from './screenshot'
 import { CHECKS_WAIT, gitCode, gitFolder, OWN_WAIT, pushNames, pushesOnly, RAW_GIT } from './git-guard.ts'
 import { liveCallEnd, liveCallFailed, liveCallStart, liveGitDir, liveName, livePath, readLive, shownArgs, shownValue, writeLive } from './live'
-import { ATTEMPT_LIMIT, BEFORE_REVIEW, MACHINES, hasPlanned, reopenState, MERGEABLE_BEFORE_DONE, afterStarted, afterTool, baseCheckScript, boardColumn, mayCommitToBase, mayMerge, maySkipReview, needsSmoke, nextStep, orcaView, hooksFiredBy, type OrcaView, type StageHook, FLOW, STATES } from './machine'
+import { ATTEMPT_LIMIT, BEFORE_REVIEW, MACHINES, awaitsSignOff, hasPlanned, reopenState, stageOf, MERGEABLE_BEFORE_DONE, afterStarted, afterTool, baseCheckScript, boardColumn, mayCommitToBase, mayMerge, maySkipReview, needsSmoke, nextStep, orcaView, hooksFiredBy, type OrcaView, type StageHook, FLOW, STATES } from './machine'
 import type { Facts, Position, State, Tool } from './machine'
 import { answeredRounds, answerText, commentBody, emptyFile, exitProblem, finishRound, interviewFileName, INTERVIEW_FILE_PATTERN, INTERVIEW_KEYS, interviewOnly, parseChatAnswers, parseRound, resultOf, roundMarkdown, startingAnswers } from './interview-model'
 import type { InterviewFile, InterviewRound } from './interview-model'
@@ -406,7 +406,7 @@ const isBaseChecked = (wf: Workflow, mode: Mode) => !MACHINES[mode].baseCheck ||
 // A declaration of docs proves nothing when the diff could not be read.
 const reviewTypes = (wf: Workflow): ChangeType[] => (wf.changeTypes ?? []).filter(type => !wf.typesUnread || type !== 'docs')
 
-export const stepOf = (wf: Workflow, facts: Facts) => nextStep(wf.state, { ...facts, merged: wf.merged, remembered: !!wf.hooks?.remember?.result, changeTypes: reviewTypes(wf), webFiles: wf.webFiles, baseChecked: isBaseChecked(wf, facts.mode) })
+export const stepOf = (wf: Workflow, facts: Facts) => nextStep(wf.state, { ...facts, planSignOff: awaitsSignOff(wf), merged: wf.merged, remembered: !!wf.hooks?.remember?.result, changeTypes: reviewTypes(wf), webFiles: wf.webFiles, baseChecked: isBaseChecked(wf, facts.mode) })
 
 async function answer($: EngineInterface, wf: Workflow, facts: Facts, detail: string[] = [], next?: string): Promise<string> {
   const lines = [`State: ${wf.state}. ${whoOf(wf)}. Worktree: ${wf.root}.`, ...detail.filter(Boolean)]
@@ -418,21 +418,24 @@ async function answer($: EngineInterface, wf: Workflow, facts: Facts, detail: st
   return lines.join('\n')
 }
 
-type GoalCall = { result?: { condition?: string | null; paused?: boolean } } | { deny: string }
-
 async function pauseGoal($: EngineInterface, wf: Workflow, message: string): Promise<string | undefined> {
-  const repair = 'Repair: call PauseGoal with what you need from the human.'
+  let goal: { condition?: string | null; paused?: boolean }
   try {
-    const goal = (await $.tool.call({ tool: 'GetGoal' } as never)) as GoalCall
-    if ('deny' in goal) return `The goal was not read, so it may prompt again at each turn end: GetGoal refused: ${goal.deny}. ${repair}`
-    const condition = goal.result?.condition
-    if (!condition || goal.result?.paused) return undefined
-    const paused = (await $.tool.call({ tool: 'PauseGoal', reason: `Issue #${wf.issue} is blocked: ${message}`.slice(0, 500) } as never)) as GoalCall
-    if ('deny' in paused) return `The goal "${condition}" did not pause, so it prompts again at each turn end: PauseGoal refused: ${paused.deny}. ${repair}`
-    return `The goal "${condition}" is paused until the human's next message.`
+    const read = await $.tool.call({ tool: 'GetGoal' })
+    if (read.deny !== undefined) return `The goal was not read, so a goal of this session is not paused: GetGoal refused: ${read.deny}.`
+    goal = (read.result ?? {}) as typeof goal
   } catch (error) {
-    return `The goal did not pause: ${error instanceof Error ? error.message : String(error)}. ${repair}`
+    return `The goal was not read, so a goal of this session is not paused: GetGoal failed: ${error instanceof Error ? error.message : String(error)}.`
   }
+  if (!goal.condition || goal.paused) return undefined
+  const repair = 'Repair: the agent calls PauseGoal with what it needs from the human.'
+  try {
+    const paused = await $.tool.call({ tool: 'PauseGoal', reason: `Issue #${wf.issue} is blocked: ${message}`.slice(0, 500) })
+    if (paused.deny !== undefined) return `The goal "${goal.condition}" did not pause, so it prompts again at each turn end: PauseGoal refused: ${paused.deny}. ${repair}`
+  } catch (error) {
+    return `The goal "${goal.condition}" did not pause, so it prompts again at each turn end: PauseGoal failed: ${error instanceof Error ? error.message : String(error)}. ${repair}`
+  }
+  return `The goal "${goal.condition}" is paused until the human's next message.`
 }
 
 // Enters the blocked state: the persistent alert and the Orca flag reach the human.
@@ -916,8 +919,7 @@ const BEFORE_PR = ['setup', 'interviewing', 'planning', 'developing', 'hardening
 // Model: models/workflow/issue_workflow.qnt#startedReplacesMergedPr
 async function replaceDeadPr($: EngineInterface, wf: Workflow, issueState: string): Promise<string | undefined> {
   const n = wf.prs[0]
-  const stage = wf.state === 'blocked' || wf.state === 'wait' ? wf.previous : wf.state
-  if (wf.direct || wf.merged || n === undefined || !BEFORE_PR.includes(stage ?? '') || issueState !== 'open') return undefined
+  if (wf.direct || wf.merged || n === undefined || !BEFORE_PR.includes(stageOf(wf)) || issueState !== 'open') return undefined
   const pr = await readPr($, wf.root, wf.repo, n)
   // Model: models/workflow/issue_workflow.qnt#humanReopensPr
   if (pr.state === 'open') return undefined
@@ -1370,10 +1372,11 @@ async function checkpointOnce($: EngineInterface, c: Ctx): Promise<string> {
   if (!message) throw new Refuse('Refused: checkpoint needs a commit message.')
   const declared = declaredTypes(args)
   const facts = await factsFor($, wf.root, project, wf)
-  const at = wf.state === 'blocked' && wf.previous ? wf.previous : wf.state
+  const at = stageOf(wf)
   const atStage = { ...wf, state: at }
   const prOpen = await isOpenAfterDone($, atStage)
-  legal(wf, 'checkpoint', { ...facts, prOpen })
+  const planSignOff = awaitsSignOff(wf)
+  legal(wf, 'checkpoint', { ...facts, prOpen, planSignOff })
   const mergedPr = await mergedBeforeCheckpoint($, atStage)
   if (mergedPr) throw new Refuse(mergedRefusal(mergedPr, 'checkpoint', await head(wf.root, $), doneRoute(at)))
   refuseBeforeBaseCheck(atStage, 'checkpoint', facts.mode)
@@ -1405,7 +1408,7 @@ async function checkpointOnce($: EngineInterface, c: Ctx): Promise<string> {
   for (const e of [wf.evidence.review, wf.evidence.checks, wf.evidence.smoke]) if (e && e.sha !== sha && (await onlyDocsBetween($, wf, e.sha, sha))) e.sha = sha
   // A human who skipped the checks or the smoke test has decided: a commit of documents does not undo that.
   const smokeDue = (requiredSmokeTypes(wf.changeTypes ?? []).length > 0 || !!MACHINES[facts.mode].alwaysSmoke) && !wf.evidence.smoke && !wf.evidence.checks?.byHuman
-  await move($, c, wf, 'checkpoint', { ...facts, prOpen, docsOnly: wf.evidence.checks?.sha === sha, smoke: smokeDue })
+  await move($, c, wf, 'checkpoint', { ...facts, prOpen, planSignOff, docsOnly: wf.evidence.checks?.sha === sha, smoke: smokeDue })
   await flagForHuman($, wf, notes)
   await saveWorkflow($, wf)
   return answer($, wf, facts, notes)

@@ -111,6 +111,12 @@ test('a checkpoint in blocked commits other work and the question stays open', (
   expect(afterTool({ state: 'blocked', previous: 'developed' }, 'checkpoint', facts({ planned: true }))).toEqual({ state: 'blocked', previous: 'developing' })
 })
 
+test('a checkpoint is refused while the plan waits for sign-off, and the refusal names only unblocked', () => {
+  const r = afterTool({ state: 'blocked', previous: 'developing' }, 'checkpoint', facts({ planSignOff: true })) as { refused: string }
+  expect(r.refused).toContain('sign-off')
+  expect(r.refused).not.toContain('or checkpoint')
+})
+
 test('a checkpoint in blocked is refused where the earlier state takes none', () => {
   for (const previous of ['planning', 'interviewing', 'setup'] as State[]) {
     const r = afterTool({ state: 'blocked', previous }, 'checkpoint', facts())

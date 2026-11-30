@@ -262,6 +262,16 @@ module heavy_test {
       .then(humanUnblock)
       .expect(wf.state == "developing" and wf.baseChecked)
 
+  run heavyPlanSignOffRefusesCheckpointTest =
+    initWith("small_project", "interactive")
+      .then(startedWith(false, false, false, false))
+      .then(askRound(true))
+      .then(chatAnswersWith(true))
+      .then(leaveInterview)
+      .then(finishedPlan)
+      .expect(wPlanSignOff)
+      .then(checkpointWith(true, false).fail())
+
   run heavyReopenAfterSignedOffPlanDevelopsTest =
     initWith("small_project", "interactive")
       .then(startedWith(false, false, false, false))

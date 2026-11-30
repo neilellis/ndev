@@ -18,6 +18,7 @@ module issue_workflow {
     merged: bool,
     recorded: bool,
     planned: bool,
+    signOff: bool,
   }
 
   type Interview = {
@@ -58,6 +59,7 @@ module issue_workflow {
     prMerged: bool,
     prOpen: bool,
     planned: bool,
+    signOff: bool,
   }
 
   pure val MODES = Set("light", "heavy", "hack")
@@ -112,7 +114,7 @@ module issue_workflow {
     else if (tool == "setAuto" and state == "blocked")
       hold(state, if (previous == "interviewing") afterInterview(f.mode) else previous)
     else if (tool == "checkpoint" and state == "blocked" and previous != "")
-      (if (checkpointMove(previous, f).ok) hold("blocked", checkpointMove(previous, f).state) else REFUSED)
+      (if (not(f.signOff) and checkpointMove(previous, f).ok) hold("blocked", checkpointMove(previous, f).state) else REFUSED)
     else if (HELD.contains(state)) REFUSED
     else if (tool == "blocked" or tool == "wait") (if (state == "done") REFUSED else hold(tool, state))
     else if (tool == "setAuto")
@@ -150,7 +152,7 @@ module issue_workflow {
 
   pure def factsOf(w: Workflow): Facts = {
     mode: w.mode, steering: w.steering, level: w.level,
-    smoke: false, feedback: false, docsOnly: false, noChange: false, prMerged: false, prOpen: false, planned: w.planned,
+    smoke: false, feedback: false, docsOnly: false, noChange: false, prMerged: false, prOpen: false, planned: w.planned, signOff: w.signOff,
   }
 
   pure def inInterview(w: Workflow): bool =
@@ -208,7 +210,7 @@ module issue_workflow {
     steering == "interactive" or (steering == "auto" and INIT_MODE != "hack"),
     wf' = {
       state: "setup", previous: "", mode: INIT_MODE, steering: steering, level: level,
-      baseChecked: false, attempts: 0, checksEv: "none", smokeEv: "none", smokeDue: INIT_MODE == "hack", merged: false, recorded: false, planned: false,
+      baseChecked: false, attempts: 0, checksEv: "none", smokeEv: "none", smokeDue: INIT_MODE == "hack", merged: false, recorded: false, planned: false, signOff: false,
     },
     iv' = {
       asked: 0, answered: 0, trust: false, askedAfterTrust: false, posted: false, pane: false, chat: false,
@@ -224,7 +226,11 @@ module issue_workflow {
 
   action moved(w: Workflow, m: Move, tool: str): bool = all {
     m.ok,
-    wf' = { ...w, state: m.state, previous: m.previous, planned: w.planned or (w.state == "planning" and m.state != "planning" and (tool == "finishedPlan" or not(HELD.contains(m.state)))) },
+    wf' = {
+      ...w, state: m.state, previous: m.previous,
+      planned: w.planned or (w.state == "planning" and m.state != "planning" and (tool == "finishedPlan" or not(HELD.contains(m.state)))),
+      signOff: m.state == "blocked" and (if (w.state == "blocked") w.signOff else tool == "finishedPlan"),
+    },
     visited' = visited.union(Set(m.state)),
     last' = tool,
   }

@@ -35,6 +35,7 @@ export type Facts = {
   // Only for done after the review: the tool read the PR, and a human merged it.
   prMerged?: boolean
   planned?: boolean
+  planSignOff?: boolean
 }
 export type Position = { state: State; previous?: State }
 // Model: models/workflow/issue_workflow.qnt#reopen
@@ -43,6 +44,9 @@ export const reopenState = (facts: Facts): State => facts.mode === 'heavy' && !f
 export const hasPlanned = (w: { planned?: boolean; history: readonly { tool: string; from?: State; to: State }[] }) =>
   !!w.planned || w.history.some(h => h.from === 'planning' && h.to !== 'planning' && (h.tool === 'finishedPlan' || (h.to !== 'blocked' && h.to !== 'wait')))
 export type Move = Position | { refused: string }
+export const stageOf = (position: Position): State => (position.state === 'blocked' || position.state === 'wait') && position.previous ? position.previous : position.state
+export const awaitsSignOff = (w: { state: State; history: readonly { tool: string; from?: State; to: State }[] }) =>
+  w.state === 'blocked' && [...w.history].reverse().find(h => h.to === 'blocked' && h.from !== 'blocked')?.tool === 'finishedPlan'
 
 export const mayMerge = (level?: ProjectLevel) => level === 'straw_man' || level === 'poc'
 export const mayCommitToBase = (level?: ProjectLevel) => level === 'straw_man'
@@ -246,8 +250,9 @@ export function afterTool(position: Position, tool: Tool, facts: Facts): Move {
   // Started can land in blocked with the interview still to come, and auto then gives it up.
   if (tool === 'setAuto' && state === 'blocked') return { state, previous: position.previous === 'interviewing' ? afterInterview(facts.mode) : position.previous }
   if (tool === 'checkpoint' && state === 'blocked' && position.previous) {
+    if (facts.planSignOff) return { refused: 'Refused: checkpoint is not valid while the plan waits for the human\'s sign-off, because no code goes in before it. Nothing changed. The tool for this state is unblocked, once the human signs off.' }
     const earlier = checkpointMove(position.previous, facts)
-    if (!earlier) return { refused: `Refused: checkpoint is not valid in the state "blocked", because the earlier state "${position.previous}" takes no commit. Nothing changed. The tool for this state is ${VALID_NOW.blocked}.` }
+    if (!earlier) return { refused: `Refused: checkpoint is not valid in the state "blocked", because the earlier state "${position.previous}" takes no commit. Nothing changed. The tool for this state is unblocked.` }
     return { state: 'blocked', previous: earlier.state }
   }
   if (state === 'blocked' || state === 'wait') return wrong(position, tool, facts.mode)
@@ -366,7 +371,7 @@ function reviewStep(full: string, facts: Pick<Facts, 'mode' | 'changeTypes' | 'w
   return [full, types.includes('web') && MACHINES[facts.mode].reviewScreenshots ? reviewWebStep(facts.webFiles ?? []) : '', types.includes('database') ? REVIEW_DATABASE_STEP : ''].filter(Boolean).join(' ')
 }
 
-function stepText(state: State, facts: Pick<Facts, 'mode' | 'steering' | 'level' | 'merged' | 'remembered' | 'changeTypes' | 'webFiles' | 'baseChecked'>): string {
+function stepText(state: State, facts: Pick<Facts, 'mode' | 'steering' | 'level' | 'merged' | 'remembered' | 'changeTypes' | 'webFiles' | 'baseChecked' | 'planSignOff'>): string {
   switch (state) {
     case 'setup':
       return 'Create each missing check script that the reply names, with the commands from the project\'s CLAUDE.md, and make it executable. Then call started again.'
@@ -393,7 +398,7 @@ function stepText(state: State, facts: Pick<Facts, 'mode' | 'steering' | 'level'
     case 'revising':
       return 'Answer each piece of feedback that the reply names. Commit with checkpoint and reply on the PR. Then call finishedRevision.'
     case 'blocked':
-      return 'Wait for the human. Other work can go on meanwhile: commit it with checkpoint, and the state stays blocked. If this session has a goal (/goal) that is not paused, call PauseGoal with what you need from the human, because a goal prompts you again at each turn end and does not wait for the human. When the human answers and that resolves the block, call unblocked with what changed.'
+      return `Wait for the human. ${facts.planSignOff ? 'The plan waits for the human\'s sign-off, so commit no code until then.' : 'Other work can go on meanwhile: commit it with checkpoint, and the state stays blocked.'} If this session has a goal (/goal) that is not paused, call PauseGoal with what you need from the human, because a goal prompts you again at each turn end and does not wait for the human. When the human answers and that resolves the block, call unblocked with what changed.`
     case 'wait':
       return 'A wait tool holds this agent. When it answers, go on from the state it names.'
     case 'done':
