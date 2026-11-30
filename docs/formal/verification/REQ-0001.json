@@ -1,0 +1,11 @@
+{
+  "requirement": "REQ-0001",
+  "checks": [
+    {
+      "name": "proof run harness",
+      "run": ["node", "--test", "tests/ndev-proof-run.test.mjs", "tests/ndev-proof-tools.test.mjs"],
+      "files": ["tests/ndev-proof-run.test.mjs", "tests/ndev-proof-tools.test.mjs"],
+      "proof": "^ℹ pass [1-9]\\d*$"
+    }
+  ]
+}
