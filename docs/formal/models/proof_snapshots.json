@@ -109,7 +109,7 @@
         },
         {
           "file": "scripts/ndev/proof-tools.mjs",
-          "lines": "L59-L60",
+          "lines": "L65-L66",
           "pin": "07cfd62ee053@4aecfab9bf15294f61140b0e7f1e956c8e54b67c"
         }
       ]
@@ -118,7 +118,7 @@
       "code": [
         {
           "file": "scripts/ndev/proof-tools.mjs",
-          "lines": "L93-L93",
+          "lines": "L99-L99",
           "pin": "9ababaa9effa@4aecfab9bf15294f61140b0e7f1e956c8e54b67c"
         },
         {
@@ -132,12 +132,12 @@
       "code": [
         {
           "file": "scripts/ndev/proof-tools.mjs",
-          "lines": "L22-L57",
+          "lines": "L22-L63",
           "pin": "3053c246f5b7@4aecfab9bf15294f61140b0e7f1e956c8e54b67c"
         },
         {
           "file": "scripts/ndev/proof-tools.mjs",
-          "lines": "L71-L78",
+          "lines": "L77-L84",
           "pin": "c185da10f01e@4aecfab9bf15294f61140b0e7f1e956c8e54b67c"
         }
       ]
@@ -146,7 +146,7 @@
       "code": [
         {
           "file": "scripts/ndev/proof-tools.mjs",
-          "lines": "L79-L86",
+          "lines": "L85-L92",
           "pin": "381be686b35d@4aecfab9bf15294f61140b0e7f1e956c8e54b67c"
         }
       ]
@@ -155,7 +155,7 @@
       "code": [
         {
           "file": "scripts/ndev/proof-tools.mjs",
-          "lines": "L87-L91",
+          "lines": "L93-L97",
           "pin": "acc2c739704b@4aecfab9bf15294f61140b0e7f1e956c8e54b67c"
         }
       ]

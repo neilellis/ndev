@@ -44,6 +44,7 @@ if (mode === 'bad') checks.code = { state: 'fail' }
 if (mode === 'visual-fail' && checks.visual) checks.visual = { state: 'fail', reason: 'the menu overlaps the title on the phone', evidence: [{ text: 'web / phone light: the menu covers the title' }] }
 const shots = []
 for (const request of JSON.parse(process.env.NDEV_PROOF_FAKE_SHOTS || '[]')) {
+  if (request[0] === 'break-config') { writeFileSync('.ndev.json', '{ "devServers": { "web": { "port": "x" } } }'); continue }
   const prefix = argv[argv.indexOf('--allowedTools') + 1].split(',').find(tool => tool.includes(' proof shoot')).slice(5, -3).split(' ')
   const shot = spawnSync(prefix[0], [...prefix.slice(1), ...request], { encoding: 'utf8' })
   shots.push({ request, status: shot.status, output: shot.stdout + shot.stderr })
@@ -314,6 +315,21 @@ test('the harness refuses a bad or over-budget snapshot request with a repair li
   assert.deepEqual(verdict.snapshots.map(entry => entry.outcome), ['refused', 'refused', 'refused', 'refused', 'refused', 'refused', 'shot', 'shot', 'refused'])
   assert.ok(verdict.snapshots.filter(entry => entry.outcome === 'refused').every(entry => entry.error && entry.repair), JSON.stringify(verdict.snapshots))
   assert.match(result.json.result.body, /\| web \| \/posts\/&#91;id&#93; \| .* \| the post page \| refused: /)
+})
+
+test('the harness refuses a server name that is an inherited object key, and records a request it cannot check because .ndev.json broke', t => {
+  const config = servers([freePort(), freePort()], { web: '/' })
+  const repo = repository(t, config, webChange, serverFolders)
+  const requests = [shoot('constructor', '/', 'an inherited key'), shoot('__proto__', '/', 'another'), ['break-config'], shoot('web', '/', 'home')]
+  const result = proofRun(repo, { env: { NDEV_PROOF_MATRIX: matrix, NDEV_PROOF_FAKE_SHOTS: JSON.stringify(requests) } })
+  const shots = result.agent.shots
+  assert.deepEqual(shots.map(entry => entry.status), [2, 2, 2], JSON.stringify(shots))
+  assert.match(shots[0].output, /No dev server is named constructor in \.ndev\.json\. Listed: web, admin\./)
+  assert.match(shots[1].output, /No dev server is named __proto__/)
+  assert.match(shots[2].output, /\.ndev\.json[\s\S]*Repair: Fix /)
+  assert.ok(!existsSync(join(repo.base, 'out/snapshots/1')), 'a refused request was captured')
+  const verdict = JSON.parse(readFileSync(join(repo.base, 'out/verdict.json'), 'utf8'))
+  assert.deepEqual(verdict.snapshots.map(entry => [entry.call, entry.server, entry.outcome]), [[1, 'constructor', 'refused'], [2, '__proto__', 'refused'], [3, 'web', 'refused']])
 })
 
 test('the harness refuses an empty selection and routes whose images would share a folder, and shoots a repeated route once', t => {

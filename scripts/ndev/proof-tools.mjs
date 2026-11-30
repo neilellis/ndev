@@ -20,8 +20,14 @@ class Refusal extends Error {
 }
 
 function checked(request, { root, settings, ledger, budgeted }) {
-  const servers = devServers(root).servers
-  if (typeof request.server !== 'string' || !servers[request.server]) {
+  let servers
+  try {
+    servers = devServers(root).servers
+  } catch (error) {
+    if (!(error instanceof CliError)) throw error
+    throw new Refusal(error.message, error.repair)
+  }
+  if (typeof request.server !== 'string' || !Object.hasOwn(servers, request.server)) {
     throw new Refusal(`No dev server is named ${request.server ?? '(none)'} in .ndev.json. Listed: ${Object.keys(servers).join(', ') || 'none'}.`, 'Pass a listed server with --server <name>; ndev proof routes lists them.')
   }
   const listed = list(request.routes)
