@@ -451,3 +451,12 @@ test('the proof-install skill names no path of one machine', () => {
   assert.doesNotMatch(skill, /\/Users\/|\/home\//)
   assert.match(skill, /\$\{CLAUDE_PLUGIN_ROOT\}\/scripts\/work\/worktree-env\.sh stop/)
 })
+
+test('the install names the check run ndev proof as the one to require, and not the job, which ends green on a skip', t => {
+  const repo = project(t, library)
+  const result = install(repo, ['--yes'])
+  assert.equal(result.status, 0, JSON.stringify(result.json))
+  const line = result.json.result.text.split('\n').find(entry => entry.startsWith('To make Proof gate the merge'))
+  assert.match(line, /add the check run "ndev proof" as a required status check/)
+  assert.match(line, /Do not require the job "ndev proof run": it ends green when Proof skips the pull request\./)
+})

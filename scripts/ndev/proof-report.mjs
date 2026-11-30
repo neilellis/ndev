@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -149,6 +149,16 @@ function postCheckRun(slug, plan, conclusion, body) {
   }
 }
 
+function summariseSkip(plan) {
+  const file = process.env.GITHUB_STEP_SUMMARY
+  if (!file) return
+  appendFileSync(file, [
+    '## ndev proof skipped', '',
+    `Proof skipped ${plan.head.slice(0, 12)}: ${plan.skip.reason}.`, '',
+    'This job ends green because a skip is not a fault, but a skip is not a pass. The check run `ndev proof` holds the result, with the conclusion skipped. Require the check run `ndev proof`, not this job.', '',
+  ].join('\n'))
+}
+
 export function report(root, values) {
   const repair = 'ndev proof report --help'
   if (Boolean(values.pr) === Boolean(values.local)) throw new CliError(2, 'Give --pr <n> or --local, not both and not neither.', { repair })
@@ -177,6 +187,7 @@ export function report(root, values) {
     comment = postComment(slug, Number(values.pr), body)
     checkRun = postCheckRun(slug, plan, conclusion, body)
   }
+  if (plan.skip) summariseSkip(plan)
   const states = rows.map(row => `${row.check} ${row.state}`).join(', ')
   const posted = comment ? ` Comment ${comment.action}: ${comment.url}. Check run: ${checkRun.url}.` : ' Nothing was posted (--local).'
   const result = { head: plan.head, conclusion, checks: Object.fromEntries(rows.map(({ check, ...row }) => [check, row])), comment, checkRun, body }
