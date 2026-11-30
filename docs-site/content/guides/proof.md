@@ -48,8 +48,8 @@ Proof refuses a request, with a repair line, when:
 - `.ndev.json` does not list the server;
 - the request has no reason;
 - `--viewports` or `--schemes` is empty;
-- two routes would share an image folder, such as `/a-b` and `/a/b`;
-- the request goes over a limit in `proof.snapshots`: `maxRoutes` (10 by default), `maxCells` (60) or `maxCalls` (6). A cell is one route at one viewport and scheme on the head; the harness also takes it on the base.
+- two routes have one image folder, such as `/a-b` and `/a/b`;
+- the request goes over a limit in `proof.snapshots`: `maxRoutes` (10 by default), `maxCells` (60) or `maxCalls` (6). A cell is one route at one viewport and scheme on the head. The harness also takes each cell on the base.
 
 The comment lists each request: the server, the routes, the cells, the reason and the outcome. When the agent passes the visual check with no snapshot, or after a snapshot failed, the check is `not-run`.
 
