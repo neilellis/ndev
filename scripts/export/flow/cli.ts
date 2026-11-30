@@ -53,13 +53,17 @@ function run(cmd: string, args: string[], opts: { cwd?: string; env?: Record<str
   if (r.error) return { status: r.error.code === 'ETIMEDOUT' ? 124 : 127, stdout: r.stdout || '', stderr: [r.stderr, r.error.message].filter(Boolean).join('\n') }
   return { status: r.status ?? 1, stdout: r.stdout ?? '', stderr: r.stderr ?? '' }
 }
+function markRunning(runDir: string, label: string, pid: number, limitMs: number, issue: number): number {
+  const startedAt = now()
+  writeFileSync(join(runDir, 'progress.json.tmp'), JSON.stringify({ label, pid, startedAt, limitMs, issue, flowPid: process.pid }))
+  renameSync(join(runDir, 'progress.json.tmp'), join(runDir, 'progress.json'))
+  return startedAt
+}
 function runBounded(script: string, args: string[], cwd: string, env: Record<string, string>, runDir: string, label: string, capMs: number, issue: number): Run {
   const started = run('bash', [RUN_CHECK, 'start', runDir, script, ...args], { cwd, env })
   const pid = started.stdout.trim()
   if (started.status !== 0 || !/^\d+$/.test(pid)) throw new Fail(1, `${label} did not start (run-check.sh start exited ${started.status}): ${said(started)}`)
-  const begun = now()
-  writeFileSync(join(runDir, 'progress.json.tmp'), JSON.stringify({ label, pid: Number(pid), startedAt: begun, limitMs: capMs, issue, flowPid: process.pid }))
-  renameSync(join(runDir, 'progress.json.tmp'), join(runDir, 'progress.json'))
+  const begun = markRunning(runDir, label, Number(pid), capMs, issue)
   const deadline = begun + capMs
   const progressSeconds = Math.max(1, Math.round(envMs('NDEV_FLOW_PROGRESS_MS', CHECK_WAIT_SECONDS * 1000) / 1000))
   let exit: number | undefined
@@ -201,7 +205,8 @@ function ownedElsewhere(wf: Workflow): string | undefined {
 function save(wf: Workflow) {
   const { rev, ...rest } = wf
   const r = run('bash', [`${HOME}/scripts/work/worktree-env.sh`, 'set-workflow', '--expect-rev', String(rev ?? 0), '--worktree', wf.root], { cwd: wf.root, input: JSON.stringify(rest) })
-  if (r.status !== 0) throw new Fail(r.status === 5 ? 5 : 1, `ndev-flow: could not save the workflow of #${wf.issue}: worktree-env.sh set-workflow exited ${r.status}: ${said(r)}`)
+  if (r.status === 5) throw new Fail(5, `ndev-flow: could not save the workflow of #${wf.issue}: worktree-env.sh set-workflow exited 5: ${said(r).replace(/\s*Repair: .*$/s, '')} A check that passed on a clean tree is kept and does not run again. Repair: run ${FLOW} status --issue ${wf.issue} to read the new state, then run the same ${FLOW} command again.`)
+  if (r.status !== 0) throw new Fail(1, `ndev-flow: could not save the workflow of #${wf.issue}: worktree-env.sh set-workflow exited ${r.status}: ${said(r)}`)
   wf.rev = Number(r.stdout.trim().split('\n').pop())
   forgetPassedChecks(wf.root)
 }
@@ -398,7 +403,16 @@ function push(wf: Workflow, retryRebase = false, source = 'HEAD', options: strin
   const pushArgs = ['origin', `${source}:${ref}`]
   const hook = prePushHook(wf.root)
   const push = (options: string[]) => {
-    const r = run('git', ['push', '-u', ...options, ...pushArgs], { cwd: wf.root, timeout: hook.limitMs })
+    const runDir = join(gitDir(wf.root), 'ndev-flow-git-push.run')
+    rmSync(runDir, { recursive: true, force: true })
+    mkdirSync(runDir, { recursive: true })
+    markRunning(runDir, `git push origin ${wf.branch}`, process.pid, hook.limitMs, wf.issue)
+    let r: Run | undefined
+    try {
+      r = run('git', ['push', '-u', ...options, ...pushArgs], { cwd: wf.root, timeout: hook.limitMs })
+    } finally {
+      writeFileSync(join(runDir, 'exit'), `${r?.status ?? 1}\n`)
+    }
     if (r.status === 124) throw new Fail(1, pushTimedOut(wf, hook, r))
     return r
   }
