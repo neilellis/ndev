@@ -40,6 +40,19 @@ A check that fails fails Proof. A check that the plan runs and that then gets no
 
 The visual check starts only the dev servers whose `cwd` holds a changed UI file. A server with no `cwd` serves the whole repository. Proof reads the servers from `.ndev.json` on the base branch and in the pull request. When the base names a server, Proof chooses it by the `cwd` on the base. When the pull request removes the server of a changed UI file, the visual check fails. When no server holds the changed files, the visual check is skipped. The reason names the files.
 
+The Proof agent chooses which pages to snapshot, at which viewports and in which schemes. It lists the pages with `ndev proof routes --base <ref>`. For a Next.js app, this command reads the `app/` and `pages/` folders and marks the pages that the change touches. The `routes` in `.ndev.json` are hints. The agent takes snapshots with `ndev proof shoot`, and gives the reason for each request. Proof starts the dev server, takes the same pages on the base branch, and gives the agent the path of each image.
+
+Proof refuses a request, with a repair line, when:
+
+- a route is not a concrete path on the server, for example a URL or `/posts/[id]`;
+- `.ndev.json` does not list the server;
+- the request has no reason;
+- the request goes over a limit in `proof.snapshots`: `maxRoutes` (10 by default), `maxCells` (60) or `maxCalls` (6).
+
+The comment lists each request: the server, the routes, the cells, the reason and the outcome. When the agent passes the visual check with no snapshot, or after a snapshot failed, the check is `not-run`.
+
+The trivial tier has no agent. For each dev server, it snapshots the `routes` in `.ndev.json` and the changed pages that it finds. When there are none, it snapshots `/`.
+
 ## The tiers
 
 The tier sets how deep Proof goes. `ndev proof plan` chooses the tier from the diff against the base branch.

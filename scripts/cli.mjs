@@ -162,6 +162,7 @@ const groups = {
       evidence: '--plan <file> [--body <file>]',
       snapshots: '--out <dir> (--pr <n> | --local) [--servers <list>] [--routes <list>] [--viewports <list>] [--schemes <list>] [--base <ref>]',
       routes: '[--servers <list>] [--base <ref>]',
+      shoot: '--server <name> --routes <list> --reason <text> [--viewports <list>] [--schemes <list>]',
       report: '--plan <file> [--verdict <file> --evidence <file>] [--grid <file>] (--pr <n> | --local)',
       run: '(--pr <n> | --local) [--base <ref>] [--out <dir>] [--body <file>]',
       install: '<project-path> [--dry-run] [--yes] [--force] [--ref <ndev commit>]',

@@ -41,6 +41,15 @@ const plan = JSON.parse(readFileSync(process.env.NDEV_PROOF_PLAN, 'utf8'))
 const checks = {}
 for (const [check, planned] of Object.entries(plan.checks)) if (planned.action === 'run') checks[check] = { state: 'pass', evidence: [{ text: check + ' checked' }] }
 if (mode === 'bad') checks.code = { state: 'fail' }
+if (mode === 'visual-fail' && checks.visual) checks.visual = { state: 'fail', reason: 'the menu overlaps the title on the phone', evidence: [{ text: 'web / phone light: the menu covers the title' }] }
+const shots = []
+for (const request of JSON.parse(process.env.NDEV_PROOF_FAKE_SHOTS || '[]')) {
+  const prefix = argv[argv.indexOf('--allowedTools') + 1].split(',').find(tool => tool.includes(' proof shoot')).slice(5, -3).split(' ')
+  const shot = spawnSync(prefix[0], [...prefix.slice(1), ...request], { encoding: 'utf8' })
+  shots.push({ request, status: shot.status, output: shot.stdout + shot.stderr })
+}
+log.shots = shots
+writeFileSync(process.env.NDEV_PROOF_FAKE_LOG, JSON.stringify(log))
 if (mode !== 'silent') writeFileSync(process.env.NDEV_PROOF_VERDICT, JSON.stringify({ head: plan.head, checks }))
 if (mode === 'self-check') {
   const command = argv[argv.indexOf('--allowedTools') + 1].split(',').find(tool => tool.startsWith('Bash(node ')).slice(5, -1)
@@ -213,43 +222,114 @@ test('run needs a base: --base, or GITHUB_BASE_REF in GitHub Actions', t => {
   assert.match(result.json.error.message, /--base <ref>/)
 })
 
-function servers(ports) {
-  const server = (port, cwd) => ({ command: `node ${site}`, port, ready: `http://127.0.0.1:${port}/`, env: { FIXTURE_PORT: String(port), FIXTURE_ROUTES: '/' }, routes: ['/'], cwd })
+function servers(ports, served = {}) {
+  const server = (port, cwd) => ({ command: `node ${site}`, port, ready: `http://127.0.0.1:${port}/`, env: { FIXTURE_PORT: String(port), FIXTURE_ROUTES: served[cwd] ?? '/' }, routes: ['/'], cwd })
   return { devServers: { web: server(ports[0], 'web'), admin: server(ports[1], 'admin') } }
 }
 
 const serverFolders = { 'web/index.html': '<p>web</p>\n', 'admin/index.html': '<p>admin</p>\n' }
 
-test('the visual check starts only the dev servers whose folder holds a changed UI file', t => {
-  const repo = repository(t, servers([freePort(), freePort()]), { 'web/App.tsx': 'export const App = () => null\n', 'web/App.test.tsx': 'test()\n' }, serverFolders)
-  const result = proofRun(repo, { env: { NDEV_PROOF_MATRIX: matrix } })
+const shoot = (server, routes, reason, ...more) => ['--server', server, '--routes', routes, '--reason', reason, ...more]
+const webChange = { 'web/App.tsx': 'export const App = () => null\n', 'web/App.test.tsx': 'test()\n' }
+const matrixRoutes = (base, call, server) => JSON.parse(readFileSync(join(base, `out/snapshots/${call}/head/${server}/argv.json`), 'utf8')).filter(arg => arg.startsWith('/') && !arg.includes('127.0.0.1') && !arg.startsWith(base))
+
+test('the routes that the agent chooses are what gets snapshotted, and the verdict and the report record them with the reason', t => {
+  const config = servers([freePort(), freePort()], { web: '/,/settings' })
+  const repo = repository(t, config, webChange, serverFolders)
+  const reason = 'App.tsx renders on the home and settings pages'
+  const result = proofRun(repo, { env: { NDEV_PROOF_MATRIX: matrix, NDEV_PROOF_FAKE_SHOTS: JSON.stringify([shoot('web', '/,/settings', reason, '--viewports', 'phone,desktop', '--schemes', 'light')]) } })
   assert.equal(result.status, 0, JSON.stringify(result.json))
+  const tools = result.agent.argv[result.agent.argv.indexOf('--allowedTools') + 1].split(',').filter(tool => tool.startsWith('Bash(node'))
+  assert.deepEqual(tools.map(tool => tool.match(/ proof (\w+)/)[1]), ['report', 'routes', 'shoot'])
+  assert.ok(tools.slice(1).every(tool => tool.endsWith(':*)')), tools.join(' '))
+  assert.match(result.agent.argv[1], /proof shoot --server <name> --routes/)
+  const [shot] = result.agent.shots
+  assert.equal(shot.status, 0, shot.output)
+  assert.match(shot.output, new RegExp(`${join(repo.base, 'out/snapshots/1/head/web/shots/settings/phone-light.jpg').replaceAll('/', '\\/')}`))
+  assert.deepEqual(matrixRoutes(repo.base, 1, 'web'), ['/', '/settings'])
+  assert.ok(!existsSync(join(repo.base, 'out/snapshots/1/head/admin')), 'a server that the agent did not choose was started')
+  const verdict = JSON.parse(readFileSync(join(repo.base, 'out/verdict.json'), 'utf8'))
+  assert.deepEqual(verdict.snapshots.map(({ server, routes, viewports, schemes, reason, outcome, cells }) => ({ server, routes, viewports, schemes, reason, outcome, cells })), [
+    { server: 'web', routes: ['/', '/settings'], viewports: ['phone', 'desktop'], schemes: ['light'], reason, outcome: 'shot', cells: 4 },
+  ])
   assert.equal(result.json.result.checks.visual.state, 'pass')
-  assert.ok(existsSync(join(repo.base, 'out/snapshots/head/web/argv.json')))
-  assert.ok(!existsSync(join(repo.base, 'out/snapshots/head/admin')), 'the admin server was started for a change in web/')
+  assert.match(result.json.result.body, /\| web \| \/, \/settings \| phone, desktop × light \| App\.tsx renders on the home and settings pages \| shot: 4 cells, 0 findings \|/)
+  assert.match(result.json.result.body, /### web \/settings/)
 })
 
-test('the visual check starts a dev server that the pull request adds to .ndev.json', t => {
-  const ports = [freePort(), freePort()]
-  const both = servers(ports)
-  const webOnly = { devServers: { web: both.devServers.web } }
-  const repo = repository(t, webOnly, { '.ndev.json': `${JSON.stringify(both)}\n`, 'admin/App.tsx': 'export const App = () => null\n', 'admin/App.test.tsx': 'test()\n' }, serverFolders)
-  const result = proofRun(repo, { env: { NDEV_PROOF_MATRIX: matrix } })
-  assert.equal(result.status, 0, JSON.stringify(result.json))
-  assert.equal(result.json.result.checks.visual.state, 'pass', JSON.stringify(result.json.result.checks.visual))
-  assert.ok(existsSync(join(repo.base, 'out/snapshots/head/admin/argv.json')), 'the admin server that the pull request adds was not started')
-  assert.ok(!existsSync(join(repo.base, 'out/snapshots/head/web')), 'the web server was started for a change in admin/')
+test('the harness refuses a bad or over-budget snapshot request with a repair line, and records the refusal', t => {
+  const config = { ...servers([freePort(), freePort()], { web: '/,/a,/b' }), proof: { snapshots: { maxRoutes: 2, maxCells: 5, maxCalls: 2 } } }
+  const repo = repository(t, config, webChange, serverFolders)
+  const requests = [
+    shoot('web', '/posts/[id]', 'the post page'),
+    shoot('nope', '/', 'a server that is not there'),
+    ['--server', 'web', '--routes', '/'],
+    shoot('web', '/,/a,/b', 'three routes, over maxRoutes'),
+    shoot('web', '/', 'home', '--viewports', 'watch'),
+    shoot('web', '/', 'every cell, over maxCells'),
+    shoot('web', '/', 'home', '--viewports', 'phone', '--schemes', 'light,dark'),
+    shoot('web', '/a', 'a', '--viewports', 'phone', '--schemes', 'light,dark'),
+    shoot('web', '/b', 'over maxCalls', '--viewports', 'phone', '--schemes', 'light'),
+  ]
+  const result = proofRun(repo, { env: { NDEV_PROOF_MATRIX: matrix, NDEV_PROOF_FAKE_SHOTS: JSON.stringify(requests) } })
+  const shots = result.agent.shots
+  assert.deepEqual(shots.map(entry => entry.status), [2, 2, 2, 2, 2, 2, 0, 0, 2], JSON.stringify(shots))
+  for (const [index, says] of [
+    [0, /dynamic segment \[id\]; put a real value/],
+    [1, /No dev server is named nope in \.ndev\.json\. Listed: web, admin\./],
+    [2, /Give the reason for this snapshot with --reason/],
+    [3, /3 routes, and proof\.snapshots\.maxRoutes is 2/],
+    [4, /No viewport is named watch\. Listed: phone, tablet, desktop\./],
+    [5, /6 cells in all, and proof\.snapshots\.maxCells is 5/],
+    [8, /proof\.snapshots\.maxCalls is 2/],
+  ]) {
+    assert.match(shots[index].output, says, `request ${index}: ${shots[index].output}`)
+    assert.match(shots[index].output, /Repair: /, `request ${index} has no repair line`)
+  }
+  const verdict = JSON.parse(readFileSync(join(repo.base, 'out/verdict.json'), 'utf8'))
+  assert.deepEqual(verdict.snapshots.map(entry => entry.outcome), ['refused', 'refused', 'refused', 'refused', 'refused', 'refused', 'shot', 'shot', 'refused'])
+  assert.ok(verdict.snapshots.filter(entry => entry.outcome === 'refused').every(entry => entry.error && entry.repair), JSON.stringify(verdict.snapshots))
+  assert.match(result.json.result.body, /\| web \| \/posts\/&#91;id&#93; \| .* \| the post page \| refused: /)
 })
 
-test('a pull request that removes the dev server of its changed UI files fails the visual check, not skips it', t => {
+test('a snapshot that fails leaves the visual check not-run with the error and its repair, though the agent passed it', t => {
+  const repo = repository(t, servers([freePort(), freePort()]), webChange, serverFolders)
+  const result = proofRun(repo, { env: { NDEV_PROOF_MATRIX: matrix, FAKE_MATRIX_EXIT: '2', NDEV_PROOF_FAKE_SHOTS: JSON.stringify([shoot('web', '/', 'home')]) } })
+  assert.equal(result.agent.shots[0].status, 1, result.agent.shots[0].output)
+  assert.equal(result.status, 1, JSON.stringify(result.json))
+  const { visual } = result.json.error.details.checks
+  assert.equal(visual.state, 'not-run')
+  assert.match(visual.reason, /The snapshot matrix for dev server web exited 2: fake matrix cannot run: no playwright/)
+  assert.match(visual.reason, /Repair: Install Playwright/)
+})
+
+test('an agent that passes the visual check with no snapshot leaves it not-run, naming the refusals', t => {
   const both = servers([freePort(), freePort()])
   const webOnly = { devServers: { web: both.devServers.web } }
   const repo = repository(t, both, { '.ndev.json': `${JSON.stringify(webOnly)}\n`, 'admin/App.tsx': 'export const App = () => null\n', 'admin/App.test.tsx': 'test()\n' }, serverFolders)
-  const result = proofRun(repo, { env: { NDEV_PROOF_MATRIX: matrix } })
-  const visual = (result.json.result ?? result.json.error.details).checks.visual
-  assert.notEqual(result.status, 0, JSON.stringify(result.json))
-  assert.ok(['fail', 'not-run'].includes(visual.state), JSON.stringify(visual))
-  assert.match(visual.reason, /admin/)
+  const result = proofRun(repo, { env: { NDEV_PROOF_MATRIX: matrix, NDEV_PROOF_FAKE_SHOTS: JSON.stringify([shoot('admin', '/', 'the changed admin app')]) } })
+  assert.equal(result.status, 1, JSON.stringify(result.json))
+  const { visual } = result.json.error.details.checks
+  assert.equal(visual.state, 'not-run')
+  assert.match(visual.reason, /the agent took no snapshot/)
+  assert.match(visual.reason, /No dev server is named admin/)
+})
+
+test('a visual fail from the agent stays a fail', t => {
+  const repo = repository(t, servers([freePort(), freePort()]), webChange, serverFolders)
+  const result = proofRun(repo, { mode: 'visual-fail', env: { NDEV_PROOF_MATRIX: matrix, NDEV_PROOF_FAKE_SHOTS: JSON.stringify([shoot('web', '/', 'home')]) } })
+  assert.equal(result.status, 1, JSON.stringify(result.json))
+  assert.equal(result.json.error.details.checks.visual.state, 'fail')
+})
+
+test('the agent can snapshot a dev server that the pull request adds to .ndev.json', t => {
+  const both = servers([freePort(), freePort()])
+  const webOnly = { devServers: { web: both.devServers.web } }
+  const repo = repository(t, webOnly, { '.ndev.json': `${JSON.stringify(both)}\n`, 'admin/App.tsx': 'export const App = () => null\n', 'admin/App.test.tsx': 'test()\n' }, serverFolders)
+  const result = proofRun(repo, { env: { NDEV_PROOF_MATRIX: matrix, NDEV_PROOF_FAKE_SHOTS: JSON.stringify([shoot('admin', '/', 'the new admin app')]) } })
+  assert.equal(result.status, 0, JSON.stringify(result.json))
+  assert.equal(result.json.result.checks.visual.state, 'pass', JSON.stringify(result.json.result.checks.visual))
+  assert.ok(existsSync(join(repo.base, 'out/snapshots/1/head/admin/argv.json')))
 })
 
 test('a pull request that moves the cwd of its dev server away from its changed UI files still runs the visual check', t => {
@@ -259,7 +339,30 @@ test('a pull request that moves the cwd of its dev server away from its changed 
   const result = proofRun(repo, { env: { NDEV_PROOF_MATRIX: matrix } })
   const visual = (result.json.result ?? result.json.error.details).checks.visual
   assert.notEqual(visual.state, 'skipped', JSON.stringify(visual))
-  assert.ok(existsSync(join(repo.base, 'out/snapshots/head/admin')), 'the admin server was not started')
+})
+
+test('the trivial tier snapshots the configured routes and the changed pages of a Next.js app, with no agent', t => {
+  const config = servers([freePort(), freePort()], { web: '/,/about,/settings' })
+  config.devServers.web.routes = ['/', '/about']
+  const next = { 'web/package.json': '{"dependencies":{"next":"15.0.0"}}\n', 'web/app/page.tsx': 'export default function Home() { return null }\n', 'web/app/settings/page.tsx': 'export default function Settings() {\n  return null\n}\n', 'web/app/settings/page.test.tsx': 'test()\n' }
+  const repo = repository(t, config, { 'web/app/settings/page.tsx': 'export default function Settings() {\n  return "x"\n}\n' }, { ...serverFolders, ...next })
+  const result = proofRun(repo, { env: { NDEV_PROOF_MATRIX: matrix } })
+  assert.equal(result.agent, null)
+  assert.deepEqual(matrixRoutes(repo.base, 1, 'web'), ['/', '/about', '/settings'])
+  const verdict = JSON.parse(readFileSync(join(repo.base, 'out/verdict.json'), 'utf8'))
+  assert.equal(verdict.snapshots[0].outcome, 'shot')
+  assert.match(verdict.snapshots[0].reason, /trivial tier: the routes in \.ndev\.json and the changed pages/)
+  assert.equal((result.json.result ?? result.json.error.details).checks.visual.state, 'fail', 'the fixture matrix finds a contrast error on /settings dark')
+})
+
+test('the trivial tier snapshots / when .ndev.json lists no routes and no page changed', t => {
+  const config = servers([freePort(), freePort()])
+  delete config.devServers.web.routes
+  const repo = repository(t, config, { 'web/index.html': '<p>web!</p>\n' }, serverFolders)
+  const result = proofRun(repo, { env: { NDEV_PROOF_MATRIX: matrix } })
+  assert.equal(result.status, 0, JSON.stringify(result.json))
+  assert.deepEqual(matrixRoutes(repo.base, 1, 'web'), ['/'])
+  assert.equal(result.json.result.checks.visual.state, 'pass')
 })
 
 test('the visual check is skipped, naming the changed UI files, when no dev server holds them', t => {

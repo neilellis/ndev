@@ -7,6 +7,7 @@ import { report } from './proof-report.mjs'
 import { proofInstall } from './proof-install.mjs'
 import { proofRun } from './proof-run.mjs'
 import { routes } from './proof-routes.mjs'
+import { shoot } from './proof-tools.mjs'
 import { proofServers, serving, snapshots } from './proof-snapshots.mjs'
 import { CODE_FILE, DOCS_SITES, REQUIREMENTS, UI_FILE } from './proof-paths.mjs'
 import { proofSettingsAt } from './proof-settings.mjs'
@@ -236,6 +237,10 @@ export function runProof([verb, ...argv]) {
   if (verb === 'routes') {
     const { values } = argsFor(argv, { servers: { type: 'string' }, base: { type: 'string' } }, repair)
     return routes(gitWorkspace().root, values)
+  }
+  if (verb === 'shoot') {
+    const { values } = argsFor(argv, { server: { type: 'string' }, routes: { type: 'string' }, reason: { type: 'string' }, viewports: { type: 'string' }, schemes: { type: 'string' } }, repair)
+    return shoot(values)
   }
   if (verb === 'report') {
     const { values } = argsFor(argv, { plan: { type: 'string' }, verdict: { type: 'string' }, evidence: { type: 'string' }, grid: { type: 'string' }, pr: { type: 'string' }, local: { type: 'boolean' } }, repair)
