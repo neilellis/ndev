@@ -189,7 +189,7 @@ describe("verify states", () => {
 
   it("gives violated when a linked check fails, with the full output of the check", () => {
     const root = project();
-    put(root, CHECK, `console.log("first line of the output");\nfor (let i = 0; i < 400; i++) console.log("line " + i);\nconsole.error("last line on stderr");\nprocess.exit(7);\n`);
+    put(root, CHECK, `console.log("first line of the output");\nfor (let i = 0; i < 400; i++) console.log("line " + i);\nconsole.error("last line on stderr");\nprocess.exitCode = 7;\n`);
     commit(root);
     judged(root);
     state(verify(root), "violated", /check "counter" exited 7/, /first line of the output/, /line 399/, /last line on stderr/, /Repair:/);
