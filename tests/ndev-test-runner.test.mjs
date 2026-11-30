@@ -54,7 +54,7 @@ test('the shards of a run together run each tracked test file once', t => {
   const named = name => `import { test } from 'node:test'\ntest('${name}', () => {})\n`
   const root = project(t, Object.fromEntries(names.map(name => [`tests/${name}.test.mjs`, named(name)])))
   const ran = [1, 2, 3].map(shard => {
-    const out = run(root, `--test-shard=${shard}/3`)
+    const out = run(root, '--test-reporter=spec', `--test-shard=${shard}/3`)
     assert.equal(out.status, 0, out.stdout + out.stderr)
     return [...out.stdout.matchAll(/^✔ (\w+) \(/gm)].map(found => found[1])
   })
