@@ -286,3 +286,11 @@ test('a run that is not skipped writes no job summary', t => {
   assert.equal(result.status, 0, JSON.stringify(result.json))
   assert.ok(!existsSync(summary), 'a run that is not skipped wrote a job summary')
 })
+
+test('a local skipped run writes no job summary, because it posts no check run', t => {
+  const base = setup(t)
+  const summary = join(base, 'step-summary.md')
+  const result = report(base, { plan: planOf({ skip: { reason: 'the pull request is a draft' } }), args: ['--local'], env: { GITHUB_STEP_SUMMARY: summary } })
+  assert.equal(result.status, 0, JSON.stringify(result.json))
+  assert.ok(!existsSync(summary), 'a local run wrote a job summary')
+})

@@ -187,7 +187,7 @@ export function report(root, values) {
     comment = postComment(slug, Number(values.pr), body)
     checkRun = postCheckRun(slug, plan, conclusion, body)
   }
-  if (plan.skip) summariseSkip(plan)
+  if (plan.skip && checkRun) summariseSkip(plan)
   const states = rows.map(row => `${row.check} ${row.state}`).join(', ')
   const posted = comment ? ` Comment ${comment.action}: ${comment.url}. Check run: ${checkRun.url}.` : ' Nothing was posted (--local).'
   const result = { head: plan.head, conclusion, checks: Object.fromEntries(rows.map(({ check, ...row }) => [check, row])), comment, checkRun, body }
