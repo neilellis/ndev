@@ -1,5 +1,5 @@
 import { expect, test } from './sdk-testing'
-import { engine, start, tool } from './workflow-harness'
+import { engine, start, tool, turnEnds } from './workflow-harness'
 
 const BLOCKED = { state: 'blocked', previous: 'developing', blocked: { message: 'Which colour?', at: 0, group: 'ndev-7' } }
 
@@ -68,4 +68,30 @@ test('a refused PauseGoal is reported, and the workflow still blocks', async ($,
   expect(r.isError).toBe(false)
   expect(r.text).toContain('the user turned goals off')
   expect(w.state()?.state).toBe('blocked')
+})
+
+for (const [field, value, text] of [['goalReadDeny', 'no goal tools here', 'GetGoal refused: no goal tools here'], ['goalReadFails', 'the host has no such tool', 'GetGoal failed:']] as const) {
+  test(`a goal read that ends with "${text}" is reported with no PauseGoal repair, and the workflow still blocks`, async ($, on) => {
+    const w = engine(on, { wf: { state: 'developing' } })
+    await start($, w)
+    w.s.goal = { condition: 'keep going' }
+    w.s[field] = value
+    const r = await tool($, 'blocked', { message: 'Which colour?' })
+    expect(r.isError).toBe(false)
+    expect(r.text).toContain(text)
+    expect(r.text).not.toContain('calls PauseGoal')
+    expect(w.goalPauses).toEqual([])
+    expect(w.state()?.state).toBe('blocked')
+  })
+}
+
+test('a watchdog block pauses an active goal and tells the human in a toast', async ($, on) => {
+  const w = engine(on)
+  await start($, w)
+  w.s.goal = { condition: 'keep the pipeline running' }
+  for (let i = 0; i < 4; i++) await turnEnds($)
+  expect(w.state()?.state).toBe('blocked')
+  expect(w.goalPauses.length).toBe(1)
+  expect(w.goalPauses[0]).toContain('made no progress')
+  expect(w.toasts.join('\n')).toContain('is paused')
 })
