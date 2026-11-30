@@ -524,7 +524,7 @@ function brief(workspace, e, before, sub, role, pr) {
     body = reviewerBrief(e, sub, files, pr ?? sub.pr)
   }
   const config = e.roles[role]
-  body = body.replaceAll('mcp__ndev__started', 'ndev flow start').replaceAll('mcp__ndev__unblocked', 'ndev flow unblock').replaceAll('mcp__ndev__checkpoint', 'ndev flow checkpoint').replaceAll('mcp__ndev__addMigration', 'ndev flow add-migration')
+  body = body.replace(/mcp__ndev__setSteering with steering "auto" and reason ("[^"]*")/g, `ndev flow steering auto --issue ${sub.issue} --reason $1`).replaceAll('mcp__ndev__started', 'ndev flow start').replaceAll('mcp__ndev__unblocked', 'ndev flow unblock').replaceAll('mcp__ndev__checkpoint', 'ndev flow checkpoint').replaceAll('mcp__ndev__addMigration', 'ndev flow add-migration')
     .replace(/git merge origin\//g, 'git rebase origin/')
   body += `\nRole: ${role}. Agent: ${config.agent}.${config.model ? ` Model: ${config.model}.` : ''}\n`
   const digest = createHash('sha256').update(body).digest('hex').slice(0, 16)
