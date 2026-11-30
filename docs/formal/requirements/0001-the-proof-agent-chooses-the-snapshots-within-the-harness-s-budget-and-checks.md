@@ -41,6 +41,8 @@ A snapshot request names a dev server, its routes, a reason, and optionally the 
 - File: scripts/ndev/proof-routes.mjs
 - PR: https://github.com/neilellis/ndev/pull/321
 - Issue: https://github.com/neilellis/ndev/issues/320
+- File: scripts/ndev/proof-snapshots.mjs
+- File: scripts/ndev/dev-servers.mjs
 
 ## Notes
 
