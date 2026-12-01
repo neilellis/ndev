@@ -287,7 +287,7 @@ const forgetPassedChecks = (root: string) => {
 function runCheck(wf: Workflow, check: string, args: string[] = [], declared: readonly string[] = []): string | undefined {
   const path = `${CHECK_DIR}/${check}`
   const dir = gitDir(wf.root)
-  if (wf.noChecks && !existsSync(join(wf.root, path))) return `${path} did not run: the human skipped the set-up.`
+  if (wf.noChecks && !existsSync(join(wf.root, path))) return `${path} did not run: the set-up was skipped.`
   const onBase = git(wf.root, 'cat-file', '-e', `origin/${wf.base}:${path}`).status === 0
   let script = join(wf.root, path)
   let outside: string | undefined
@@ -1586,8 +1586,16 @@ function leaveInterviewFile(wf: Workflow, verb: string): string[] {
 }
 
 const mover = () => (process.stdin.isTTY && process.stderr.isTTY ? 'human' : 'agent')
-function humanMove(wf: Workflow, config: Config, verb: string, to: Position, reason: string) {
+function jumpTo(wf: Workflow, config: Config, verb: string, to: Position, reason: string) {
   const from = wf.state
+  if (!wf.pr && wf.prs[0] && !['setup', 'interviewing', 'planning', 'developing'].includes(to.state)) {
+    const others = readdirSync(wf.root).map(name => /^\.neil-dev\.issue-(\d+)\.json$/.exec(name)?.[1]).filter((n): n is string => !!n).map(n => readRecord(wf.root, Number(n))).filter((o): o is Workflow => !!o && o.issue !== wf.issue && o.prs?.[0] === wf.prs[0] && o.state !== 'done')
+    if (others.length) throw new Fail(1, `ndev-flow ${verb}: PR #${wf.prs[0]} also carries ${others.map(o => `#${o.issue} ("${o.state}")`).join(', ')}, so issue #${wf.issue} cannot go past development alone. Nothing changed. Repair: ndev-flow finishedDevelopment with the issues ${[wf, ...others].map(o => o.issue).sort((a, b) => a - b).join(', ')}.`)
+  }
+  if (to.state === 'done') {
+    if (!wf.direct && !wf.prs.length) throw new Fail(1, `ndev-flow goto done: issue #${wf.issue} has no PR, so nothing is ready for a human. Nothing changed. Repair: ndev-flow started opens the draft PR.`)
+    if (git(wf.root, 'rev-parse', `origin/${wf.branch}`).stdout.trim() !== headSha(wf.root)) throw new Fail(1, `ndev-flow goto done: HEAD is not pushed to origin/${wf.branch}. Nothing changed. Repair: ndev-flow goto --state finishing --reason <reason>, then ndev-flow checkpoint with no files.`)
+  }
   const left = to.state !== 'interviewing' && (from === 'interviewing' || (['blocked', 'wait'].includes(from) && wf.previous === 'interviewing')) ? leaveInterviewFile(wf, verb) : []
   const by = mover()
   const notes = [verb === 'skip' ? `Skipped ${from}: ${reason}` : `Moved by the ${by} from ${from} to ${to.state}: ${reason}`, ...left]
@@ -1623,7 +1631,7 @@ function skip(wf: Workflow, config: Config, args: Args) {
   const reason = need(args, 'reason')
   const to = afterSkip({ state: wf.state as any, previous: wf.previous as any }, wf.mode as any, wf.steering as any)
   if ('refused' in to) throw new Fail(1, rewrite(to.refused, wf))
-  return humanMove(wf, config, 'skip', to, reason)
+  return jumpTo(wf, config, 'skip', to, reason)
 }
 
 function gotoState(args: Args) {
@@ -1637,7 +1645,7 @@ function refuseUnchanged(wf: Workflow, key: 'state' | 'mode' | 'steering', value
 function goto(wf: Workflow, config: Config, args: Args) {
   const state = gotoState(args)
   refuseUnchanged(wf, 'state', state)
-  return humanMove(wf, config, 'goto', { state }, args.reason?.trim() || `moved to ${state}`)
+  return jumpTo(wf, config, 'goto', { state }, need(args, 'reason'))
 }
 
 function setMode(wf: Workflow, config: Config, args: Args) {

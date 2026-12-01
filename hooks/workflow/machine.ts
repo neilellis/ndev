@@ -275,7 +275,7 @@ export function afterSkip(position: Position, mode: Mode, steering: Steering): M
   if (position.state === 'interviewing') return { state: afterInterview(mode) }
   const to = MACHINES[mode].skip[position.state] ?? TAIL_SKIP[position.state]
   if (to) return { state: to }
-  const how = position.state === 'developed' ? 'This issue waits for the other issues on its PR. goto with a state moves it on alone.' : position.state === 'blocked' ? 'End the block with unblocked (/flow unblock for the human), or move with goto and a state.' : position.state === 'wait' ? 'End the wait (/unblock <message> for the human), or move with goto and a state.' : position.state === 'finishing' ? 'Call done, or goto done with a reason.' : 'The workflow is finished.'
+  const how = position.state === 'developed' ? 'This issue waits for the other issues on its PR. To move it on, call goto with a state and a reason.' : position.state === 'blocked' ? 'End the block with unblocked, or call goto with a state and a reason. The human can run /unblock <message>.' : position.state === 'wait' ? 'Let the wait end, then call goto with a state and a reason. The human can run /unblock <message>.' : position.state === 'finishing' ? 'Call done, or call goto with a state and a reason.' : 'The workflow is finished.'
   return { refused: `There is no phase to skip in the state "${position.state}". ${how}` }
 }
 
@@ -387,7 +387,7 @@ function stepText(state: State, facts: Pick<Facts, 'mode' | 'steering' | 'level'
     case 'revising':
       return 'Answer each piece of feedback that the reply names. Commit with checkpoint and reply on the PR. Then call finishedRevision.'
     case 'blocked':
-      return 'A block is for a question that only the human can answer. When the human answers, in the chat or with /unblock, or when you find the answer yourself, call unblocked with what changed. If the work can go on elsewhere, call goto with that state and a reason. Do not leave the workflow here for a human to move.'
+      return 'A block is for a question that only the human can answer. When the human answers, or when you find the answer yourself, call unblocked with what changed. If the work can go on elsewhere, call goto with a state and a reason. Do not leave the workflow here for a human to move.'
     case 'wait':
       return 'A wait tool holds this agent. When it answers, go on from the state it names.'
     case 'done':

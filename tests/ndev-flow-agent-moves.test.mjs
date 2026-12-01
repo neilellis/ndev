@@ -73,3 +73,28 @@ test('a tool that does not fit the state names the way to move on', t => {
   assert.match(r.stderr, /ndev flow goto/)
   assert.match(r.stderr, /ndev flow skip/)
 })
+
+test('an agent goto done refuses a commit that is not pushed, and changes nothing', t => {
+  const held = fixture(t, { state: 'ci' })
+  const r = held.flow('goto', 'done', 'the work is finished')
+  assert.notEqual(r.status, 0)
+  assert.match(r.stderr, /not pushed/)
+  assert.equal(held.state().state, 'ci')
+})
+
+test('an agent goto needs a reason', t => {
+  const held = fixture(t, { state: 'developing' })
+  const r = held.flow('goto', 'planning')
+  assert.notEqual(r.status, 0)
+  assert.match(r.stderr, /reason/)
+  assert.equal(held.state().state, 'developing')
+})
+
+test('one issue cannot goto past development alone while its PR carries another', t => {
+  const held = fixture(t, { state: 'developing' })
+  writeFileSync(join(held.root, '.neil-dev.issue-13.json'), JSON.stringify({ version: 1, issue: 13, rounds: [], workflow: { issue: 13, root: held.root, repo: 'o/r', base: 'main', branch: 'b', prs: [5], evidence: {}, history: [], followUps: [], migrations: [], attempts: 0, nudges: { count: 0 }, rev: 1, mode: 'light', steering: 'interactive', state: 'developing' } }))
+  const r = held.flow('goto', 'finishing', 'all done')
+  assert.notEqual(r.status, 0)
+  assert.match(r.stderr, /also carries #13/)
+  assert.equal(held.state().state, 'developing')
+})

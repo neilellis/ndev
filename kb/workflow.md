@@ -312,7 +312,7 @@ Set `projectLevel` in `.ndev.json`. A project with no level behaves as `small_pr
 | `formal_project` | No                       | No                                      | When interactive | No                              |
 
 
-A migration file in the change that `addMigration` does not list is named at `finishedDevelopment`, and `done` refuses it, because nothing will run it after the merge. A human who knows that CI runs it can go on with `/flow goto done`.
+A migration file in the change that `addMigration` does not list is named at `finishedDevelopment`, and `done` refuses it, because nothing will run it after the merge. When CI runs it, the agent or a human can go on with `goto done` and the reason.
 
 When the agent can merge, `done` merges the PR. A PR with migrations is not merged by `done`: the reply tells the agent to load `ndev:merge`, which merges the PR and then runs the migrations.
 

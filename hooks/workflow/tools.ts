@@ -2126,6 +2126,7 @@ async function agentJump($: EngineInterface, c: Ctx, verb: 'skip' | 'goto'): Pro
   const reason = text(c.args, 'reason')
   if (!reason) throw new Refuse(`Refused: ${verb} needs a reason, which goes on the PR. Nothing changed.`)
   if (wf.state === 'wait') throw new Refuse(`Refused: ${labelOf(wf)} is held by a wait tool. Nothing changed. Let the wait end, then call ${verb} again.`)
+  if (wf.state === 'done') throw new Refuse(`Refused: ${labelOf(wf)} is done. Nothing changed. A commit with checkpoint goes back to ci while the PR is open, and followUp files other work.`)
   const result = await jump($, wf, facts, verb, verb === 'goto' ? text(c.args, 'state') : undefined, reason, 'agent')
   if ('refused' in result) throw new Refuse(result.refused.startsWith('Refused') ? result.refused : `Refused: ${result.refused}`)
   return answer($, wf, facts, [`Moved from "${result.from}" to "${wf.state}": ${reason}.${result.holds}`, ...result.notes])
