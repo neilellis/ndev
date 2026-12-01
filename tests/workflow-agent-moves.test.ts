@@ -91,3 +91,12 @@ test('addMigration refused while blocked names skip and goto', async ($, on) => 
   expect(r.text).toContain('Call skip with a reason')
   expect(r.text).toContain('goto with a state and a reason')
 })
+
+test('done before the review on an open issue is refused, and the refusal names skip and goto', async ($, on) => {
+  const w = engine(on)
+  await start($, w)
+  const r = await tool($, 'done', { message: 'finished', remembered: 'nothing: test' })
+  expect(r.isError).toBe(true)
+  expect(r.text).toContain('Call skip with a reason')
+  expect(w.state()?.state).toBe('developing')
+})

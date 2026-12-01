@@ -109,3 +109,22 @@ for (const [state, args] of [['ci', ['finished-interview']], ['developing', ['in
     assert.equal(held.state().state, state)
   })
 }
+
+test('done before the review is refused, and the refusal names skip and goto', t => {
+  const held = fixture(t, { state: 'developing' })
+  const r = held.flow('done', '--message', 'finished')
+  assert.notEqual(r.status, 0)
+  assert.match(r.stderr, /ndev flow skip/)
+  assert.match(r.stderr, /ndev flow goto/)
+  assert.equal(held.state().state, 'developing')
+})
+
+test('checkpoint before the base check is refused, and the refusal names skip and goto', t => {
+  const held = fixture(t, { state: 'developing' })
+  writeFileSync(join(held.root, 'a.txt'), 'a\n')
+  const r = held.flow('checkpoint', '--message', 'a', '--file', 'a.txt')
+  assert.notEqual(r.status, 0)
+  assert.match(r.stderr, /finished-interview/)
+  assert.match(r.stderr, /ndev flow skip/)
+  assert.equal(held.state().state, 'developing')
+})

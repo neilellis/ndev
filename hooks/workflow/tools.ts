@@ -2741,6 +2741,8 @@ const SPEC_LIST: Spec[] = [
 
 // Each of these acts on one workflow, so each names its issue.
 const STATE_TOOLS = new Set(['interview', 'setSteering', 'finishedPlan', 'finishedInterview', 'finishedHacking', 'checkpoint', 'finishedDevelopment', 'finishedReview', 'finishedChecks', 'finishedSmoke', 'finishedRevision', 'blocked', 'unblocked', 'skip', 'goto', 'done', 'followUp', 'addMigration', ...SPEC_LIST.filter(s => s.name.startsWith('wait')).map(s => s.name)])
+// A refusal of these is not about where the workflow stands, so it gets no way on.
+const NOT_MOVES = ['skip', 'goto', 'blocked', 'unblocked', 'followUp', 'setSteering']
 // These name an issue only. finishedDevelopment names its issues, and each other state tool takes issue or pr.
 const ISSUE_ONLY = new Set(['finishedPlan', 'waitForPR'])
 const SPECS: Spec[] = SPEC_LIST.map(s => {
@@ -3976,10 +3978,11 @@ export const workflowTools = (on: Parameters<Register>[0], project: () => Loaded
         return { result }
       } catch (error) {
         if (error instanceof Refuse) {
-          await liveEnd($, logged, s.name, 'refused', error.message)
+          const said = STATE_TOOLS.has(name) && !NOT_MOVES.includes(name) && !WAIT_TOOLS.includes(name) && !error.message.includes(MOVE_ON) ? `${error.message} ${MOVE_ON}` : error.message
+          await liveEnd($, logged, s.name, 'refused', said)
           callsNow.delete(name)
           failedCalls.delete(e)
-          return { result: error.message, isError: true as const }
+          return { result: said, isError: true as const }
         }
         const message = `workflow ${s.name} failed: ${error instanceof Error ? error.message : String(error)}`
         const failure = (await workflowToolFailed($, e.tool, { kind: 'throw', message: error instanceof Error ? error.message : String(error) }, args))!

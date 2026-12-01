@@ -1815,6 +1815,7 @@ if (standalone) try {
   console.log(main(process.argv.slice(2)).text)
 } catch (error) {
   if (error instanceof Fail) {
+    withWayOn(process.argv[2], error)
     console.error(error.message)
     process.exit(error.code)
   }
@@ -2104,6 +2105,10 @@ function issueFromDescription(root: string, repo: string, args: Args) {
   return createIssueOnce(root, repo, [args.hotfix ? 'hotfix' : 'create', args['short-name']!], title, lines.join('\n').trim() || title)
 }
 
+const MOVES_STATE = /^(finished[-A-Z]|checkpoint$|done$|interview$|add-?[mM]igration$|addMigration$|revisit$|push-?[dD]raft$)/
+const withWayOn = (command: string | undefined, error: Fail) => {
+  if (error.code === 1 && command && MOVES_STATE.test(command) && !/ndev[- ]flow skip/.test(error.message)) error.message = `${error.message} ${moveOn()}`
+}
 export function runFlow(argv: string[], options: { json?: boolean } = {}): unknown {
   try { return dispatchFlow(argv, options) }
   catch (error) {
@@ -2116,6 +2121,7 @@ export function runFlow(argv: string[], options: { json?: boolean } = {}): unkno
       e.repair = e.message.slice(repair + 8).trim()
       e.message = e.message.slice(0, repair).trim()
     }
+    withWayOn(argv[0], e)
     throw e
   }
 }
