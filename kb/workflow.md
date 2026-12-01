@@ -38,7 +38,6 @@ stateDiagram-v2
     [*] --> developing: started, hack mode
     [*] --> planning: started, auto steering, heavy mode
     [*] --> developing: started, auto steering, light mode
-    [*] --> blocked: started, a blocker is open
     setup --> interviewing: started again, interactive steering
     setup --> planning: started again, auto steering, heavy mode
     setup --> developing: started again, auto steering, light mode
@@ -106,9 +105,8 @@ flowchart TD
     session -->|"it has a prompt, a linked issue,<br/>an issue branch or a live record"| none
     ask -->|"issue or new issue"| none
     ask -->|"no workflow"| off([off for this session])
-    none([no workflow]) -->|"started(issue, shortName)"| checks{{"Issue open?<br/>Blockers closed?<br/>Worktree claimed?<br/>Check scripts exist?"}}
+    none([no workflow]) -->|"started(issue, shortName)"| checks{{"Issue open?<br/>Worktree claimed?<br/>Check scripts exist?<br/>(an open blocker is named, not a stop)"}}
     checks -->|"issue closed"| refused([refused: names the reason])
-    checks -->|"blocker open"| blocked
     checks -->|"check script missing"| setup[setup<br/>agent writes the scripts]
     setup -->|"started(issue) again"| checks
     checks -->|"interactive"| interviewing[interviewing<br/>questions in the pane]
@@ -778,7 +776,7 @@ The verify checks refuse unless the PR is open and not a draft, its base is the 
 - When the blocker moves to `merged`, `epicIssue` names each sub-issue stacked on it and the instruction for its worker: `git fetch origin`, `git merge origin/<default branch>`, push with `checkpoint`, then `gh pr edit <PR> --repo <repo> --base <default branch>`. The tool sends nothing: the coordinator sends it. The worker merges and does not rebase: the branch is pushed, and others may have pulled it.
 - `stackedOn` stays until the verify checks pass. They refuse a PR whose base is not the default branch, and a stacked PR whose blocker is not `merged` in the record, each with its repair. So a stack merges from the bottom.
 
-Limits: as for a stacked triage group, the worker's `started` takes the default branch as the base and the worker changes only the base of the PR on GitHub. `started` can block on the open blocker, and the review, the sweep and `done` can count a file of the blocker, such as a migration, as the worker's; the brief names both repairs. A fix to a blocker's PR does not reach its stack by itself: the coordinator tells the stacked worker to merge the blocker's branch in. The head branch must be in `origin`; a PR from a fork cannot carry a stack.
+Limits: as for a stacked triage group, the worker's `started` takes the default branch as the base and the worker changes only the base of the PR on GitHub. `started` names the open blocker and the wait for it, and the review, the sweep and `done` can count a file of the blocker, such as a migration, as the worker's; the brief names both repairs. A fix to a blocker's PR does not reach its stack by itself: the coordinator tells the stacked worker to merge the blocker's branch in. The head branch must be in `origin`; a PR from a fork cannot carry a stack.
 
 The record is `.neil-dev.epic-<issue>.json` in the worktree root, git-ignored. While the session is bound to an epic that is not done, the system text carries one line with the epic, its state and the next step, so a compaction does not lose it. Only the main agent may call the tools.
 

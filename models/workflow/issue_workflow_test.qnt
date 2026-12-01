@@ -49,6 +49,11 @@ module light_test {
       .then(startedWith(false, false, false, false))
       .expect(wf.state == "developing" and not(wf.baseChecked))
 
+  run lightOpenBlockerDoesNotBlockTest =
+    initWith("small_project", "auto")
+      .then(startedWith(false, true, false, false))
+      .expect(wf.state == "developing")
+
   run lightCodeWaitsForBaseCheckTest = lightAutoStart.then(checkpointWith(true, false).fail())
 
   run lightAutoSkipsInterviewTest =
@@ -293,7 +298,8 @@ module heavy_test {
 
   run heavyAutoDuringBlockLeavesInterviewTest =
     initWith("small_project", "interactive")
-      .then(startedWith(false, true, false, false))
+      .then(startedWith(false, false, false, false))
+      .then(agentHolds("blocked"))
       .expect(wf.state == "blocked" and wf.previous == "interviewing")
       .then(setAuto)
       .expect(wf.state == "blocked" and wf.previous == "planning" and iv.closed)

@@ -100,3 +100,15 @@ test('done before the review on an open issue is refused, and the refusal names 
   expect(r.text).toContain('Call skip with a reason')
   expect(w.state()?.state).toBe('developing')
 })
+
+test('started on an issue with an open blocker does not block: it starts, and names the blocker and the wait', async ($, on) => {
+  const w = engine(on, { wf: null })
+  await start($, w)
+  w.s.blockedBy = [{ number: 41, state: 'open' }]
+  const r = await tool($, 'started', { issue: 7, shortName: 'fix-login' })
+  expect(r.isError).toBe(false)
+  expect(w.state()?.state).not.toBe('blocked')
+  expect(w.alerts).toEqual([])
+  expect(r.text).toContain('#41')
+  expect(r.text).toContain('waitForIssue')
+})

@@ -1051,7 +1051,7 @@ async function started($: EngineInterface, c: Ctx): Promise<string> {
     }
   }
   // Model: models/workflow/issue_workflow.qnt#startedEndsWait
-  const to = afterStarted(isNew ? undefined : { state: record.state, previous: record.previous }, { mode: facts.mode, steering: facts.steering, scriptsMissing: missing.length > 0, blockerOpen: blockers.length > 0, feedback: feedback.length > 0, prConflict })
+  const to = afterStarted(isNew ? undefined : { state: record.state, previous: record.previous }, { mode: facts.mode, steering: facts.steering, scriptsMissing: missing.length > 0, feedback: feedback.length > 0, prConflict })
   const notes: string[] = [...(claimFromMain ? [claimFromMain] : []), ...(claimNote ? [claimNote] : []), ...(deadPr ? [deadPr] : []), ...claimNotes]
   if (prConflict) notes.push(`PR #${record.prs[0]} has conflicts with ${record.base}. Merge origin/${record.base} into this branch, resolve the conflicts, and call checkpoint.`)
   notes.push(`Mode: ${facts.mode}, steering: ${facts.steering}, for issue #${issue}.`)
@@ -1071,11 +1071,8 @@ async function started($: EngineInterface, c: Ctx): Promise<string> {
   if (to.state === 'setup') {
     notes.push(`These check scripts are missing or not executable: ${missing.join(', ')}. fast-checks.sh takes the changed files as arguments and runs only very fast tools on them, such as ruff, ty, oxlint and ast-grep; start from ${$.plugin.root}/scripts/workflow/fast-checks-template.sh. pre-commit-check.sh runs the full lint and typecheck. pre-push-check.sh runs the unit tests. pre-ready-check.sh runs the full suite and E2E. Each exits non-zero on failure. A check that compares with the base reads NDEV_MERGE_BASE, not git merge-base HEAD, which is the old base while a merge commit is made. A check that chooses its tests reads NDEV_CHANGE_TYPES (comma-separated web, backend, database, docs, tests, config), and reads its own diff when it is unset. Take the commands from the project's CLAUDE.md.`)
   }
-  if (to.state === 'blocked' && record.state !== 'blocked') {
-    const message = `Issue #${issue} waits for ${blockers.map(b => `#${b.number}`).join(', ')}.`
-    await saveWorkflow($, record) // The record exists before the alert names it.
-    notes.push(...(await enterBlocked($, record, message, to.previous!, 'started')))
-  } else if (to.state !== record.state || isNew) {
+  if (blockers.length) notes.push(`GitHub says that ${blockers.map(b => `#${b.number}`).join(', ')} blocks issue #${issue}, and is open. If this work depends on it, wait with waitForIssue (waitOn ${JSON.stringify(blockers.map(b => b.number))}, state closed). Else go on, and say why in the PR.`)
+  if (to.state !== record.state || isNew) {
     moved(record, 'started', to, now)
   }
   if (to.state !== 'setup') {

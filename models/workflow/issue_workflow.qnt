@@ -242,7 +242,7 @@ module issue_workflow {
     wf.state == "setup",
     issue == "open" or wf.recorded,
     val first = firstState(wf.mode, wf.steering)
-    val m = if (scriptsMissing) goTo("setup") else if (blockerOpen) hold("blocked", first) else goTo(first)
+    val m = if (scriptsMissing) goTo("setup") else goTo(first)
     all {
       moved({ ...wf, recorded: true }, m, "started"),
       pr' = setUpPr(pr, scriptsMissing, opensPr),

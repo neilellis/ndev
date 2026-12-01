@@ -152,7 +152,6 @@ test('started: the first state follows the mode, and the gates come first', () =
   expect(afterStarted(undefined, { mode: 'heavy' })).toEqual({ state: 'planning' })
   expect(afterStarted(undefined, { mode: 'light' })).toEqual({ state: 'developing' })
   expect(afterStarted(undefined, { mode: 'heavy', scriptsMissing: true })).toEqual({ state: 'setup' })
-  expect(afterStarted(undefined, { mode: 'heavy', blockerOpen: true })).toEqual({ state: 'blocked', previous: 'planning' })
 })
 
 test('started: setup goes on once the scripts exist; a resume keeps the state', () => {
