@@ -12,7 +12,16 @@ jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     steps:
+      - name: Describe the runner
+        run: |
+          set -euo pipefail
+          echo "cpus: $(nproc)"
+          grep -m1 '^model name' /proc/cpuinfo
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
@@ -23,7 +32,7 @@ jobs:
           package-manager-cache: false
       - run: node scripts/ndev/workflow/check-plugin-version.mjs
       - run: npm ci --no-audit --no-fund
-      - run: npm test
+      - run: npm test -- --test-shard=$(( ${{ strategy.job-index }} + 1 ))/${{ strategy.job-total }}
 
   sdk:
     runs-on: ubuntu-latest
