@@ -313,7 +313,7 @@ async function prHealth($: EngineInterface, wf: Workflow): Promise<{ problems: s
     // Model: models/workflow/issue_workflow.qnt#watchdogBlocksClosedPr
     if (wf.state !== 'done') {
       const unmerged = all.filter(h => !h.merged).map(h => `#${h.number}`)
-      await blockWorkflow($, wf, unmerged.length ? `${labelOf(wf)} is in the state "${wf.state}", and its PR ${unmerged.join(', ')} was closed with no merge. The agent can reopen it, or call goto with a state and a reason, or followUp to carry the work elsewhere.` : `${labelOf(wf)} is in the state "${wf.state}", and its PR is already merged. The agent calls done with a message and remembered, which ends the workflow of a merged PR.`)
+      await blockWorkflow($, wf, unmerged.length ? `${labelOf(wf)} is in the state "${wf.state}", and its PR ${unmerged.join(', ')} was closed with no merge. The agent can reopen it, call goto with a state and a reason, or call followUp to carry the work elsewhere.` : `${labelOf(wf)} is in the state "${wf.state}", and its PR is already merged. The agent calls unblocked, then done with a message and remembered, which ends the workflow of a merged PR. If done refuses, its refusal names the route.`)
     }
     return { problems: [] }
   }

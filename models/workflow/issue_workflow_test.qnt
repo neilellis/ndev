@@ -471,6 +471,10 @@ module steered_test {
       .then(agentGotoTo("developing"))
       .expect(wf.state == "developing" and last == "agentGoto")
 
+  run agentMovesNothingAfterDoneTest =
+    gotoDoneNeedsPushedPrTest
+      .then(agentGotoTo("ci").fail())
+
   run agentGotoRefusesDuringWaitTest =
     steeredAutoStart
       .then(finishedInterview)

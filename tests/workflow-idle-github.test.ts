@@ -235,12 +235,24 @@ test('a merged PR ends the watch: no more GitHub calls', async ($, on) => {
   expect(w.prompts).toEqual([])
 })
 
-test('a PR closed with no merge during the work reaches the human', async ($, on) => {
+test('a PR closed with no merge during the work reaches the human, and names the agent\'s ways on', async ($, on) => {
   const w = engine(on, { pr: { state: 'closed', merged: false } })
   await start($, w)
   await idle(w)
   expect(w.state()?.state).toBe('blocked')
   expect(w.state()?.blocked?.message).toContain('closed with no merge')
+  expect(w.state()?.blocked?.message).toContain('call goto with a state and a reason')
+})
+
+test('a PR merged during the review blocks, and the route that the message names ends the workflow', async ($, on) => {
+  const w = engine(on, { wf: { state: 'ci' }, pr: { state: 'closed', merged: true } })
+  await start($, w)
+  await idle(w)
+  expect(w.state()?.state).toBe('blocked')
+  expect(w.state()?.blocked?.message).toContain('calls unblocked, then done')
+  expect((await tool($, 'unblocked', { message: 'the PR merged' })).isError).toBe(false)
+  expect((await tool($, 'done', { message: 'merged early', remembered: 'nothing: merged by hand' })).isError).toBe(false)
+  expect(w.state()?.state).toBe('done')
 })
 
 test('the same conflict after a second idle period reaches the human', async ($, on) => {
