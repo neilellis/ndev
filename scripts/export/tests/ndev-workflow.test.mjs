@@ -1349,6 +1349,22 @@ test('steering auto with a reason logs the reason on the issue and PR, and hack 
   assert.equal(logged(fake.GH_LOG, 'comment').length, 2)
 })
 
+test('steering auto with no reason names the agent form with --reason beside the terminal confirmation', () => {
+  const p = project()
+  const fake = services(p)
+  setRecord(p, { steering: 'interactive' })
+  const before = readFileSync(p.file, 'utf8')
+  const result = answer(cli(p, ['steering', 'auto'], fake))
+  assert.equal(result.nextAction.confirmation, 'terminal')
+  assert.equal(result.nextAction.agentCommand, 'ndev flow steering auto --issue 7 --reason "<why no human can answer>"')
+  assert.match(result.text, /ndev flow steering auto --issue 7 --reason "<why no human can answer>"/)
+  assert.equal(readFileSync(p.file, 'utf8'), before)
+  setRecord(p, { steering: 'auto' })
+  const interactive = answer(cli(p, ['steering', 'interactive'], fake))
+  assert.equal(interactive.nextAction.agentCommand, undefined)
+  assert.doesNotMatch(interactive.text, /--reason/)
+})
+
 test('a human sets interactive steering in a terminal, and an agent cannot set it back', () => {
   const p = project()
   const fake = services(p)

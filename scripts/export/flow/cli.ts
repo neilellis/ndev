@@ -2167,7 +2167,8 @@ function dispatchFlow(argv: string[], options: { json?: boolean }) {
   if (command === 'mode') refuseUnchanged(wf, 'mode', args.mode)
   if (command === 'steering' && !args.reason) refuseUnchanged(wf, 'steering', args.steering)
   if (human) {
-    const request = publicCli!.confirm(command, `#${wf.issue}`, wf.rev ?? 0, root, !!options.json, command === 'authorise-review' ? args.warning : '')
+    const agentCommand = command === 'steering' && args.steering === 'auto' ? `ndev flow steering auto --issue ${wf.issue} --reason "<why no human can answer>"` : ''
+    const request = publicCli!.confirm(command, `#${wf.issue}`, wf.rev ?? 0, root, !!options.json, command === 'authorise-review' ? args.warning : '', agentCommand)
     if (request && elsewhere) throw new Fail(1, elsewhere)
     if (request) return request
   }
