@@ -18,6 +18,7 @@ module issue_workflow {
     merged: bool,
     recorded: bool,
     planned: bool,
+    signOff: bool,
   }
 
   type Interview = {
@@ -58,6 +59,7 @@ module issue_workflow {
     prMerged: bool,
     prOpen: bool,
     planned: bool,
+    signOff: bool,
   }
 
   pure val MODES = Set("light", "heavy", "hack")
@@ -97,12 +99,22 @@ module issue_workflow {
     else if (state == "hardening" and tool == "finishedDevelopment") goTo("reviewing")
     else REFUSED
 
+  pure def checkpointMove(state: str, f: Facts): Move =
+    if (state == "developed") goTo(reopen(f.mode, f.planned))
+    else if (Set("developing", "hardening", "reviewing", "revising", "ci").contains(state)) goTo(state)
+    else if (state == "finishing" and f.docsOnly and f.smoke) goTo("smoke")
+    else if (state == "smoke" or state == "finishing") goTo(if (f.docsOnly) state else "ci")
+    else if (state == "done" and f.prOpen) goTo("ci")
+    else REFUSED
+
   pure def afterTool(state: str, previous: str, tool: str, f: Facts): Move =
     if (tool == "followUpIssue") hold(state, previous)
     else if (tool == "unblocked") (if (state == "blocked" and previous != "") goTo(previous) else REFUSED)
     else if (tool == "waitEnded") (if (state == "wait" and previous != "") goTo(previous) else REFUSED)
     else if (tool == "setAuto" and state == "blocked")
       hold(state, if (previous == "interviewing") afterInterview(f.mode) else previous)
+    else if (tool == "checkpoint" and state == "blocked" and previous != "")
+      (if (not(f.signOff) and checkpointMove(previous, f).ok) hold("blocked", checkpointMove(previous, f).state) else REFUSED)
     else if (HELD.contains(state)) REFUSED
     else if (tool == "blocked" or tool == "wait") (if (state == "done") REFUSED else hold(tool, state))
     else if (tool == "setAuto")
@@ -111,13 +123,7 @@ module issue_workflow {
     else if (tool == "followUpThisAgent")
       (if (state == "done" or state == "setup") REFUSED
        else goTo(if (PAST_DEVELOPMENT.contains(state)) reopen(f.mode, f.planned) else state))
-    else if (tool == "checkpoint")
-      (if (state == "developed") goTo(reopen(f.mode, f.planned))
-       else if (Set("developing", "hardening", "reviewing", "revising", "ci").contains(state)) goTo(state)
-       else if (state == "finishing" and f.docsOnly and f.smoke) goTo("smoke")
-       else if (state == "smoke" or state == "finishing") goTo(if (f.docsOnly) state else "ci")
-       else if (state == "done" and f.prOpen) goTo("ci")
-       else REFUSED)
+    else if (tool == "checkpoint") checkpointMove(state, f)
     else if (frontMove(state, tool, f).ok) frontMove(state, tool, f)
     else if (tool == "finishedReview" and state == "reviewing") goTo("ci")
     else if (tool == "finishedChecks" and (state == "ci" or state == "finishing")) goTo(if (f.smoke) "smoke" else "finishing")
@@ -146,7 +152,7 @@ module issue_workflow {
 
   pure def factsOf(w: Workflow): Facts = {
     mode: w.mode, steering: w.steering, level: w.level,
-    smoke: false, feedback: false, docsOnly: false, noChange: false, prMerged: false, prOpen: false, planned: w.planned,
+    smoke: false, feedback: false, docsOnly: false, noChange: false, prMerged: false, prOpen: false, planned: w.planned, signOff: w.signOff,
   }
 
   pure def inInterview(w: Workflow): bool =
@@ -204,7 +210,7 @@ module issue_workflow {
     steering == "interactive" or (steering == "auto" and INIT_MODE != "hack"),
     wf' = {
       state: "setup", previous: "", mode: INIT_MODE, steering: steering, level: level,
-      baseChecked: false, attempts: 0, checksEv: "none", smokeEv: "none", smokeDue: INIT_MODE == "hack", merged: false, recorded: false, planned: false,
+      baseChecked: false, attempts: 0, checksEv: "none", smokeEv: "none", smokeDue: INIT_MODE == "hack", merged: false, recorded: false, planned: false, signOff: false,
     },
     iv' = {
       asked: 0, answered: 0, trust: false, askedAfterTrust: false, posted: false, pane: false, chat: false,
@@ -220,7 +226,11 @@ module issue_workflow {
 
   action moved(w: Workflow, m: Move, tool: str): bool = all {
     m.ok,
-    wf' = { ...w, state: m.state, previous: m.previous, planned: w.planned or (w.state == "planning" and m.state != "planning" and (tool == "finishedPlan" or not(HELD.contains(m.state)))) },
+    wf' = {
+      ...w, state: m.state, previous: m.previous,
+      planned: w.planned or (w.state == "planning" and m.state != "planning" and (tool == "finishedPlan" or not(HELD.contains(m.state)))),
+      signOff: m.state == "blocked" and (if (w.state == "blocked") w.signOff else tool == "finishedPlan"),
+    },
     visited' = visited.union(Set(m.state)),
     last' = tool,
   }
@@ -384,30 +394,33 @@ module issue_workflow {
     checkpointWith(commits, docsOnly)
   }
 
-  action checkpointWith(commits: bool, docsOnly: bool): bool = all {
-    not(wf.state == "done") or pr.life == "open",
-    pr.life != "merged",
-    not(wf.state == "developing" and hasBaseCheck(wf.mode) and not(wf.baseChecked)),
-    pr.life != "none",
-    val local = holdsLocally(wf.state, wf.mode)
-    val keep = holdsForReview(wf.state) or local
+  action checkpointWith(commits: bool, docsOnly: bool): bool = {
+    val stage = if (wf.state == "blocked") wf.previous else wf.state
     all {
-      commits or (branch.unpushed and not(keep)),
-      val keepEvidence = not(commits) or docsOnly
-      val checksEv = if (keepEvidence) wf.checksEv else "none"
-      val smokeEv = if (keepEvidence or wf.smokeEv == "none") wf.smokeEv else "stale"
-      val f = {
-        ...factsOf(wf),
-        prOpen: wf.state == "done" and pr.life == "open" and not(wf.merged),
-        docsOnly: keepEvidence and checksEv != "none",
-        smoke: wf.smokeDue and smokeEv != "head" and checksEv != "human",
-      }
-      val m = afterTool(wf.state, wf.previous, "checkpoint", f)
+      not(stage == "done") or pr.life == "open",
+      pr.life != "merged",
+      not(stage == "developing" and hasBaseCheck(wf.mode) and not(wf.baseChecked)),
+      pr.life != "none",
+      val local = holdsLocally(stage, wf.mode)
+      val keep = holdsForReview(stage) or local
       all {
-        moved({ ...wf, checksEv: checksEv, smokeEv: smokeEv }, m, if (commits) "checkpoint" else "pushHeld"),
-        branch' = { change: branch.change or commits, unpushed: keep },
-        pr' = if (keep) pr else { ...pushed(pr), feedback: if (wf.state == "revising") false else pr.feedback },
-        iv' = iv, issue' = issue, humanMoved' = humanMoved,
+        commits or (branch.unpushed and not(keep)),
+        val keepEvidence = not(commits) or docsOnly
+        val checksEv = if (keepEvidence) wf.checksEv else "none"
+        val smokeEv = if (keepEvidence or wf.smokeEv == "none") wf.smokeEv else "stale"
+        val f = {
+          ...factsOf(wf),
+          prOpen: stage == "done" and pr.life == "open" and not(wf.merged),
+          docsOnly: keepEvidence and checksEv != "none",
+          smoke: wf.smokeDue and smokeEv != "head" and checksEv != "human",
+        }
+        val m = afterTool(wf.state, wf.previous, "checkpoint", f)
+        all {
+          moved({ ...wf, checksEv: checksEv, smokeEv: smokeEv }, m, if (commits) "checkpoint" else "pushHeld"),
+          branch' = { change: branch.change or commits, unpushed: keep },
+          pr' = if (keep) pr else { ...pushed(pr), feedback: if (stage == "revising") false else pr.feedback },
+          iv' = iv, issue' = issue, humanMoved' = humanMoved,
+        }
       }
     }
   }

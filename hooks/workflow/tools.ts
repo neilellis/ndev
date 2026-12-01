@@ -20,7 +20,7 @@ import { CHANGE_MAP_LIMIT, buildChangeMap, changeMapBlock, withChangeBlock } fro
 import { takeScreenshots } from './screenshot'
 import { CHECKS_WAIT, gitCode, gitFolder, OWN_WAIT, pushNames, pushesOnly, RAW_GIT } from './git-guard.ts'
 import { liveCallEnd, liveCallFailed, liveCallStart, liveGitDir, liveName, livePath, readLive, shownArgs, shownValue, writeLive } from './live'
-import { ATTEMPT_LIMIT, BEFORE_REVIEW, MACHINES, hasPlanned, reopenState, MERGEABLE_BEFORE_DONE, afterStarted, afterTool, baseCheckScript, boardColumn, mayCommitToBase, mayMerge, maySkipReview, needsSmoke, nextStep, orcaView, hooksFiredBy, type OrcaView, type StageHook, FLOW, STATES } from './machine'
+import { ATTEMPT_LIMIT, BEFORE_REVIEW, MACHINES, awaitsSignOff, hasPlanned, reopenState, stageOf, MERGEABLE_BEFORE_DONE, afterStarted, afterTool, baseCheckScript, boardColumn, mayCommitToBase, mayMerge, maySkipReview, needsSmoke, nextStep, orcaView, hooksFiredBy, type OrcaView, type StageHook, FLOW, STATES } from './machine'
 import type { Facts, Position, State, Tool } from './machine'
 import { answeredRounds, answerText, commentBody, emptyFile, exitProblem, finishRound, interviewFileName, INTERVIEW_FILE_PATTERN, INTERVIEW_KEYS, interviewOnly, parseChatAnswers, parseRound, resultOf, roundMarkdown, startingAnswers } from './interview-model'
 import type { InterviewFile, InterviewRound } from './interview-model'
@@ -406,7 +406,7 @@ const isBaseChecked = (wf: Workflow, mode: Mode) => !MACHINES[mode].baseCheck ||
 // A declaration of docs proves nothing when the diff could not be read.
 const reviewTypes = (wf: Workflow): ChangeType[] => (wf.changeTypes ?? []).filter(type => !wf.typesUnread || type !== 'docs')
 
-export const stepOf = (wf: Workflow, facts: Facts) => nextStep(wf.state, { ...facts, merged: wf.merged, remembered: !!wf.hooks?.remember?.result, changeTypes: reviewTypes(wf), webFiles: wf.webFiles, baseChecked: isBaseChecked(wf, facts.mode) })
+export const stepOf = (wf: Workflow, facts: Facts) => nextStep(wf.state, { ...facts, planSignOff: awaitsSignOff(wf), merged: wf.merged, remembered: !!wf.hooks?.remember?.result, changeTypes: reviewTypes(wf), webFiles: wf.webFiles, baseChecked: isBaseChecked(wf, facts.mode) })
 
 async function answer($: EngineInterface, wf: Workflow, facts: Facts, detail: string[] = [], next?: string): Promise<string> {
   const lines = [`State: ${wf.state}. ${whoOf(wf)}. Worktree: ${wf.root}.`, ...detail.filter(Boolean)]
@@ -418,11 +418,33 @@ async function answer($: EngineInterface, wf: Workflow, facts: Facts, detail: st
   return lines.join('\n')
 }
 
+async function pauseGoal($: EngineInterface, wf: Workflow, message: string): Promise<string | undefined> {
+  let goal: { condition?: string | null; paused?: boolean }
+  try {
+    const read = await $.tool.call({ tool: 'GetGoal' })
+    if (read.deny !== undefined) return `The goal was not read, so a goal of this session is not paused: GetGoal refused: ${read.deny}.`
+    goal = (read.result ?? {}) as typeof goal
+  } catch (error) {
+    return `The goal was not read, so a goal of this session is not paused: GetGoal failed: ${error instanceof Error ? error.message : String(error)}.`
+  }
+  if (!goal.condition || goal.paused) return undefined
+  const repair = 'Repair: the agent calls PauseGoal with what it needs from the human.'
+  try {
+    const paused = await $.tool.call({ tool: 'PauseGoal', reason: `Issue #${wf.issue} is blocked: ${message}`.slice(0, 500) })
+    if (paused.deny !== undefined) return `The goal "${goal.condition}" did not pause, so it prompts again at each turn end: PauseGoal refused: ${paused.deny}. ${repair}`
+  } catch (error) {
+    return `The goal "${goal.condition}" did not pause, so it prompts again at each turn end: PauseGoal failed: ${error instanceof Error ? error.message : String(error)}. ${repair}`
+  }
+  return `The goal "${goal.condition}" is paused until the human's next message.`
+}
+
 // Enters the blocked state: the persistent alert and the Orca flag reach the human.
 export async function enterBlocked($: EngineInterface, wf: Workflow, message: string, previous: State, tool: string): Promise<string[]> {
   const notes: string[] = []
   const alert = await raiseAlert($, wf.root, wf.issue, message)
   if (alert.problem) notes.push(`No persistent notification: ${alert.problem}`)
+  const goal = await pauseGoal($, wf, message)
+  if (goal) notes.push(goal)
   $.ui.notify(message, { title: `ndev: #${wf.issue} is blocked` })
   wf.blocked = { message, at: await $.clock.now(), group: alert.group, pid: alert.pid }
   moved(wf, tool, { state: 'blocked', previous }, wf.blocked.at)
@@ -434,8 +456,9 @@ export async function enterBlocked($: EngineInterface, wf: Workflow, message: st
 // Model: models/workflow/issue_workflow.qnt#watchdogBlocksStall
 export async function blockWorkflow($: EngineInterface, wf: Workflow, message: string): Promise<void> {
   if (wf.state === 'blocked' || wf.state === 'wait' || wf.state === 'done') return
-  await enterBlocked($, wf, message, wf.state, 'watchdog')
+  const notes = await enterBlocked($, wf, message, wf.state, 'watchdog')
   await saveWorkflow($, wf)
+  for (const note of notes) $.ui.toast(`workflow: ${labelOf(wf)} is blocked. ${note}`)
 }
 
 // advisory: the hack's commits, where fast-checks.sh only advises and pre-commit-check.sh waits for hardening.
@@ -896,8 +919,7 @@ const BEFORE_PR = ['setup', 'interviewing', 'planning', 'developing', 'hardening
 // Model: models/workflow/issue_workflow.qnt#startedReplacesMergedPr
 async function replaceDeadPr($: EngineInterface, wf: Workflow, issueState: string): Promise<string | undefined> {
   const n = wf.prs[0]
-  const stage = wf.state === 'blocked' || wf.state === 'wait' ? wf.previous : wf.state
-  if (wf.direct || wf.merged || n === undefined || !BEFORE_PR.includes(stage ?? '') || issueState !== 'open') return undefined
+  if (wf.direct || wf.merged || n === undefined || !BEFORE_PR.includes(stageOf(wf)) || issueState !== 'open') return undefined
   const pr = await readPr($, wf.root, wf.repo, n)
   // Model: models/workflow/issue_workflow.qnt#humanReopensPr
   if (pr.state === 'open') return undefined
@@ -1350,29 +1372,32 @@ async function checkpointOnce($: EngineInterface, c: Ctx): Promise<string> {
   if (!message) throw new Refuse('Refused: checkpoint needs a commit message.')
   const declared = declaredTypes(args)
   const facts = await factsFor($, wf.root, project, wf)
-  const prOpen = await isOpenAfterDone($, wf)
-  legal(wf, 'checkpoint', { ...facts, prOpen })
-  const mergedPr = await mergedBeforeCheckpoint($, wf)
-  if (mergedPr) throw new Refuse(mergedRefusal(mergedPr, 'checkpoint', await head(wf.root, $), doneRoute(wf.state)))
-  refuseBeforeBaseCheck(wf, 'checkpoint', facts.mode)
+  const at = stageOf(wf)
+  const atStage = { ...wf, state: at }
+  const prOpen = await isOpenAfterDone($, atStage)
+  const planSignOff = awaitsSignOff(wf)
+  legal(wf, 'checkpoint', { ...facts, prOpen, planSignOff })
+  const mergedPr = await mergedBeforeCheckpoint($, atStage)
+  if (mergedPr) throw new Refuse(mergedRefusal(mergedPr, 'checkpoint', await head(wf.root, $), doneRoute(at)))
+  refuseBeforeBaseCheck(atStage, 'checkpoint', facts.mode)
   havePr(wf, true)
   const before = await head(wf.root, $)
   // An issue that finished development holds its commit for the review of the PR, so this one must not push it.
   const holders: Workflow[] = []
   if (!wf.pr) for (const o of await prSiblings($, wf)) if (!o.pr && (o.state === 'developed' || holdsLocally(o.state, (await factsFor($, o.root, project, o)).mode))) holders.push(o)
-  const local = holdsLocally(wf.state, facts.mode)
-  const hold = holdsForReview(wf.state) || local || holders.length > 0
+  const local = holdsLocally(at, facts.mode)
+  const hold = holdsForReview(at) || local || holders.length > 0
   // With no files, a checkpoint only pushes a held commit, such as after a human skips the review.
   const held = (await git(wf.root, $, 'rev-parse', `origin/${wf.branch}`)).stdout.trim() !== before
-  if (!files.length && !held && !(wf.prTitle && wf.op?.tool === 'checkpoint')) throw new Refuse(`Refused: checkpoint needs the files to commit, each by name.${wf.state === 'reviewing' ? ' With nothing more to commit, finishedReview goes on.' : ''}`)
-  if (!files.length && local) throw new Refuse(`Refused: ${labelOf(wf)} is ${wf.state === 'hardening' ? 'in hardening' : 'in the hack'}, so its commits stay on this computer until the review, and checkpoint with no files does not push commit ${before.slice(0, 8)}. Nothing was pushed. Repair: ${LOCAL_PUSH_ROUTES(wf.state)}`)
+  if (!files.length && !held && !(wf.prTitle && wf.op?.tool === 'checkpoint')) throw new Refuse(`Refused: checkpoint needs the files to commit, each by name.${at === 'reviewing' ? ' With nothing more to commit, finishedReview goes on.' : ''}`)
+  if (!files.length && local) throw new Refuse(`Refused: ${labelOf(wf)} is ${at === 'hardening' ? 'in hardening' : 'in the hack'}, so its commits stay on this computer until the review, and checkpoint with no files does not push commit ${before.slice(0, 8)}. Nothing was pushed. Repair: ${LOCAL_PUSH_ROUTES(at)}`)
   if (!files.length && hold) {
-    const why = holdsForReview(wf.state) ? `issue #${wf.issue} is in the state "${wf.state}"` : `${holders.map(o => `#${o.issue}`).join(', ')} on this PR finished development and holds a commit for the review`
-    throw new Refuse(`Refused: ${why}, so commit ${before.slice(0, 8)} is held for the review, and checkpoint with no files does not push it. Nothing was pushed. Repair: ${reviewPushRoutes(holdsForReview(wf.state) ? wf.state : 'developed')}`)
+    const why = holdsForReview(at) ? `issue #${wf.issue} is in the state "${at}"` : `${holders.map(o => `#${o.issue}`).join(', ')} on this PR finished development and holds a commit for the review`
+    throw new Refuse(`Refused: ${why}, so commit ${before.slice(0, 8)} is held for the review, and checkpoint with no files does not push it. Nothing was pushed. Repair: ${reviewPushRoutes(holdsForReview(at) ? at : 'developed')}`)
   }
-  const advisory = !!MACHINES[facts.mode].localOnly?.includes(wf.state)
+  const advisory = !!MACHINES[facts.mode].localOnly?.includes(at)
   const notes = await commitAndPush($, wf, 'checkpoint', message, files, !hold, declared, advisory)
-  if (local) notes.push(`Committed ${(await head(wf.root, $)).slice(0, 8)} on this computer only: ${wf.state === 'hardening' ? 'hardening' : 'the hack'} pushes nothing, and no CI runs.`)
+  if (local) notes.push(`Committed ${(await head(wf.root, $)).slice(0, 8)} on this computer only: ${at === 'hardening' ? 'hardening' : 'the hack'} pushes nothing, and no CI runs.`)
   if (holders.length) notes.push(`This commit is held and not pushed, because ${holders.map(o => `#${o.issue}`).join(', ')} on this PR ${holders.some(o => o.state !== 'developed') ? 'holds its commits for the review' : 'finished development and holds a commit for the review'}.`)
   addTypes(wf, declared)
   const unread = await readChangeTypes($, wf)
@@ -1383,7 +1408,7 @@ async function checkpointOnce($: EngineInterface, c: Ctx): Promise<string> {
   for (const e of [wf.evidence.review, wf.evidence.checks, wf.evidence.smoke]) if (e && e.sha !== sha && (await onlyDocsBetween($, wf, e.sha, sha))) e.sha = sha
   // A human who skipped the checks or the smoke test has decided: a commit of documents does not undo that.
   const smokeDue = (requiredSmokeTypes(wf.changeTypes ?? []).length > 0 || !!MACHINES[facts.mode].alwaysSmoke) && !wf.evidence.smoke && !wf.evidence.checks?.byHuman
-  await move($, c, wf, 'checkpoint', { ...facts, prOpen, docsOnly: wf.evidence.checks?.sha === sha, smoke: smokeDue })
+  await move($, c, wf, 'checkpoint', { ...facts, prOpen, planSignOff, docsOnly: wf.evidence.checks?.sha === sha, smoke: smokeDue })
   await flagForHuman($, wf, notes)
   await saveWorkflow($, wf)
   return answer($, wf, facts, notes)

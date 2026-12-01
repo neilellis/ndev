@@ -1732,6 +1732,53 @@ test('blocked saves the phase, flags the Orca workspace and raises one alert, an
   assert.match(after.slice(raised.length), /worktree set.*--read\b/)
 })
 
+test('a checkpoint while blocked commits and pushes other work, and the block stays', () => {
+  const p = project()
+  const fake = services(p)
+  answer(cli(p, ['blocked', '--message', 'Need the API key'], fake))
+  answer(cli(p, ['checkpoint', '--message', 'Fix the new defect', '--file', 'next.txt'], fake))
+  assert.equal(git(p.work, 'log', '-1', '--format=%s'), 'Fix the new defect')
+  assert.equal(git(p.origin, 'rev-parse', 'feature'), git(p.work, 'rev-parse', 'HEAD'))
+  const wf = recordOf(p)
+  assert.equal(wf.state, 'blocked')
+  assert.equal(wf.previous, 'developing')
+  assert.equal(wf.blocked.message, 'Need the API key')
+})
+
+test('a checkpoint while blocked before the base check is refused as in developing', () => {
+  const p = project()
+  const fake = services(p)
+  answer(cli(p, ['blocked', '--message', 'Need the API key'], fake))
+  setRecord(p, { baseCheck: undefined })
+  const before = git(p.work, 'rev-parse', 'HEAD')
+  assert.match(refusal(cli(p, ['checkpoint', '--message', 'Code before the base check', '--file', 'next.txt'], fake), 1).message, /needs its base check/)
+  assert.equal(git(p.work, 'rev-parse', 'HEAD'), before)
+  assert.equal(recordOf(p).state, 'blocked')
+})
+
+test('a checkpoint is refused while the plan waits for sign-off', () => {
+  const p = project()
+  const fake = services(p)
+  setRecord(p, { mode: 'heavy', steering: 'interactive', state: 'blocked', previous: 'developing', blocked: { message: 'Sign off the plan', at: Date.now(), group: 'plan' }, history: [{ at: Date.now(), tool: 'finishedPlan', from: 'planning', to: 'blocked' }] })
+  const before = git(p.work, 'rev-parse', 'HEAD')
+  assert.match(refusal(cli(p, ['checkpoint', '--message', 'Code before sign-off', '--file', 'next.txt'], fake), 1).message, /sign-off/)
+  assert.equal(git(p.work, 'rev-parse', 'HEAD'), before)
+  assert.equal(recordOf(p).state, 'blocked')
+})
+
+test('an unblock from a terminal leaves the workflow to the agent session that owns it', () => {
+  const p = project()
+  const fake = services(p)
+  answer(cli(p, ['blocked', '--message', 'Need the API key'], fake))
+  setRecord(p, { owner: { session: 'session-A', at: Date.now() - 20 * 60_000 } })
+  const terminal = { ...fake, ORCA_AGENT_SESSION_ID: '' }
+  answer(cli(p, ['unblock', 'Key added'], terminal))
+  assert.equal(recordOf(p).state, 'developing')
+  assert.equal(recordOf(p).owner.session, 'session-A')
+  answer(cli(p, ['checkpoint', '--message', 'Use the key', '--file', 'next.txt'], fake))
+  assert.equal(git(p.work, 'log', '-1', '--format=%s'), 'Use the key')
+})
+
 test('follow-up runs each mode through ndev without filing a duplicate', () => {
   for (const mode of ['issue_only', 'this_agent', 'worktree', 'subagent']) {
     const p = project()

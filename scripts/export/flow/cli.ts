@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 const HERE = dirname(fileURLToPath(import.meta.url))
 const bundled = existsSync(join(HERE, 'profile.json'))
 const workflowModules = bundled ? join(HERE, 'workflow') : resolve(HERE, '../../../hooks/workflow')
-const { BEFORE_REVIEW, MACHINES, MERGEABLE_BEFORE_DONE, afterSkip, afterStarted, afterTool, baseCheckScript, hasPlanned, hooksFiredBy, mayMerge, maySkipReview, needsSmoke, nextStep, orcaView } = await import(join(workflowModules, 'machine.ts'))
+const { BEFORE_REVIEW, MACHINES, MERGEABLE_BEFORE_DONE, afterSkip, afterStarted, afterTool, awaitsSignOff, baseCheckScript, hasPlanned, hooksFiredBy, mayMerge, maySkipReview, needsSmoke, nextStep, orcaView, stageOf } = await import(join(workflowModules, 'machine.ts'))
 const { CHANGE_TYPES, inferChangeTypes, isDocsOnly, isWebPath, requiredSmokeTypes, reviewerBrief } = await import(join(workflowModules, 'change-types.ts'))
 const { RECORDS_DIR, citedIds, issueRecordNotes, planLine, recordFileOf, summarise, traceProblems, verificationProblems } = await import(join(workflowModules, 'records.ts'))
 const { harnessSession } = await import(join(workflowModules, 'session.ts'))
@@ -249,6 +249,7 @@ const facts = (wf: Workflow, config: Config, extra: Record<string, unknown> = {}
   remembered: !!wf.hooks?.remember?.result,
   merged: !!wf.merged,
   planned: hasPlanned(wf),
+  planSignOff: awaitsSignOff(wf),
   ...extra,
 })
 type Position = { state: string; previous?: string }
@@ -795,13 +796,14 @@ function checkpoint(wf: Workflow, config: Config, args: Args) {
   const declared = declaredTypes(args)
   const types = [...new Set([...inferChangeTypes(files), ...declared])]
   const all = [...new Set([...(wf.changeTypes ?? []), ...types])]
-  const prOpen = wf.state === 'done' ? (() => {
+  const at = stageOf(wf)
+  const prOpen = at === 'done' ? (() => {
     const pr = ghJson<{ state: string; merged?: boolean }>(wf.root, wf.repo, ['pr-read', String(prOf(wf))])
     return pr.state === 'open' && !pr.merged
   })() : undefined
   const to = moveFor(wf, config, 'checkpoint', { docsOnly: isDocsOnly(types as any), smoke: !wf.evidence?.smoke && needsSmoke(wf.mode as any, files, [], all as any), prOpen })
-  const localOnly = !!MACHINES[wf.mode as 'light'].localOnly?.includes(wf.state as any)
-  const pushes = !localOnly && wf.state !== 'reviewing' && wf.state !== 'hardening'
+  const localOnly = !!MACHINES[wf.mode as 'light'].localOnly?.includes(at as any)
+  const pushes = !localOnly && at !== 'reviewing' && at !== 'hardening'
   const branch = gitOk(wf.root, 'branch', '--show-current')
   const localBranch = wf.localBranch || wf.branch
   if (branch !== localBranch || (branch === wf.base && !wf.direct)) throw new Fail(1, `Checkpoint for #${wf.issue} expects ${localBranch}, found ${branch || 'detached HEAD'} (base ${wf.base}). Repair: git switch ${localBranch}.`)
@@ -837,9 +839,9 @@ function checkpoint(wf: Workflow, config: Config, args: Args) {
     const opened = openPendingPr(wf)
     if (opened) notes.push(opened)
     notes.push(`Committed and pushed ${headSha(wf.root).slice(0, 8)}.`)
-  } else notes.push(`Committed ${headSha(wf.root).slice(0, 8)} on this computer only: in the state "${wf.state}" nothing is pushed.`)
+  } else notes.push(`Committed ${headSha(wf.root).slice(0, 8)} on this computer only: in the state "${at}" nothing is pushed.`)
   delete wf.op
-  if (!standalone && wf.state === 'reviewing' && wf.exportReview?.sha !== headSha(wf.root)) notes.push(...startReview(wf))
+  if (!standalone && at === 'reviewing' && wf.exportReview?.sha !== headSha(wf.root)) notes.push(...startReview(wf))
   addTypes(wf, files, declared)
   apply(wf, to, 'checkpoint', notes)
   save(wf)
@@ -1522,7 +1524,9 @@ function unblocked(wf: Workflow, config: Config, args: Args) {
   const to = moveFor(wf, config, 'unblocked')
   delete wf.blocked
   const notes = [`Unblocked: ${message}`]
+  const owner = wf.owner
   apply(wf, to, 'unblocked', notes)
+  if (owner) wf.owner = owner
   save(wf)
   return report(wf, config, notes)
 }
@@ -2186,7 +2190,7 @@ function dispatchFlow(argv: string[], options: { json?: boolean }) {
   }
   if (command === 'unblock') args.message ||= 'Unblocked by the human.'
   if (command === 'skip') args.reason ||= 'Skipped by the human.'
-  if (command === 'checkpoint' && wf.state === 'developing' && baseCheckScript(wf.mode) && !wf.baseCheck) throw new Fail(1, `Issue #${wf.issue} needs its base check before committing. Run ndev flow finished-interview.`)
+  if (command === 'checkpoint' && stageOf(wf) === 'developing' && baseCheckScript(wf.mode) && !wf.baseCheck) throw new Fail(1, `Issue #${wf.issue} needs its base check before committing. Run ndev flow finished-interview.`)
   if (command === 'finished-smoke' && args.report && args.skipped) throw new Fail(2, 'Choose --report-file or --skipped.')
   if (command === 'follow-up') return publicFollowUp(wf, config, args, numbers?.['existing-issue'] || [])
   if (command === 'add-migration') return publicMigration(wf, config, args)
