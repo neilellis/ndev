@@ -150,10 +150,10 @@ function terminalLine() {
     closeSync(fd)
   }
 }
-export function confirm(action: string, target: string, revision: string | number, root: string, json: boolean, warning = '') {
+export function confirm(action: string, target: string, revision: string | number, root: string, json: boolean, warning = '', agentCommand = '') {
   const phrase = `confirm ${action} ${target} ${revision}`
-  const text = `In ${root}, confirm ${action} for ${target} at revision ${revision}. A human runs the same command in a terminal in that folder, from any session, and types "${phrase}".${warning ? `\nWarning: ${warning}` : ''}`
-  if (json || !process.stdin.isTTY || !process.stderr.isTTY) return { nextAction: { action, target, revision, root, confirmation: 'terminal' }, text }
+  const text = `In ${root}, confirm ${action} for ${target} at revision ${revision}. A human runs the same command in a terminal in that folder, from any session, and types "${phrase}".${warning ? `\nWarning: ${warning}` : ''}${agentCommand ? `\nAn agent with no human to answer sets it itself, with no confirmation: ${agentCommand}` : ''}`
+  if (json || !process.stdin.isTTY || !process.stderr.isTTY) return { nextAction: { action, target, revision, root, confirmation: 'terminal', ...agentCommand ? { agentCommand } : {} }, text }
   process.stderr.write(text + '\n> ')
   if (terminalLine().trim() !== phrase) throw new CliError(1, `Confirmation did not match ${action} for ${target} at revision ${revision}.`)
 }
