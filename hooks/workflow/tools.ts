@@ -2047,7 +2047,7 @@ export async function jump($: EngineInterface, wf: Workflow, facts: Facts, verb:
     const others = (await readHeld($, wf.root)).issues.filter(o => o.issue !== wf.issue && o.prs[0] === wf.prs[0] && o.state !== 'done')
     if (others.length) {
       const all = [wf, ...others].map(o => o.issue).sort((a, b) => a - b).join(', ')
-      return { refused: `${name}: PR #${wf.prs[0]} also carries ${others.map(o => `#${o.issue} ("${o.state}")`).join(', ')}, so issue #${wf.issue} cannot go past development alone. Nothing changed. Repair: ${by === 'human' ? 'have the agent call' : 'call'} finishedDevelopment with the issues ${all}. Then ${name} works on the PR.` }
+      return { refused: `${name}: PR #${wf.prs[0]} also carries ${others.map(o => `#${o.issue} ("${o.state}")`).join(', ')}, so issue #${wf.issue} cannot go past development alone. Nothing changed. Repair: ${by === 'human' ? 'have the agent call' : 'call'} finishedDevelopment with the issues ${all}, which moves the PR on once each issue is complete. Then ${name} works on the PR. goto setup, interviewing, planning or developing still moves this issue alone.` }
     }
   }
   const from = wf.state

@@ -1591,7 +1591,7 @@ function jumpTo(wf: Workflow, config: Config, verb: string, to: Position, reason
   const from = wf.state
   if (!wf.pr && wf.prs[0] && !['setup', 'interviewing', 'planning', 'developing'].includes(to.state)) {
     const others = readdirSync(wf.root).map(name => /^\.neil-dev\.issue-(\d+)\.json$/.exec(name)?.[1]).filter((n): n is string => !!n).map(n => readRecord(wf.root, Number(n))).filter((o): o is Workflow => !!o && o.issue !== wf.issue && o.prs?.[0] === wf.prs[0] && o.state !== 'done')
-    if (others.length) throw new Fail(1, `ndev-flow ${verb}: PR #${wf.prs[0]} also carries ${others.map(o => `#${o.issue} ("${o.state}")`).join(', ')}, so issue #${wf.issue} cannot go past development alone. Nothing changed. Repair: ndev-flow finishedDevelopment with the issues ${[wf, ...others].map(o => o.issue).sort((a, b) => a - b).join(', ')}.`)
+    if (others.length) throw new Fail(1, `ndev-flow ${verb}: PR #${wf.prs[0]} also carries ${others.map(o => `#${o.issue} ("${o.state}")`).join(', ')}, so issue #${wf.issue} cannot go past development alone. Nothing changed. Repair: ndev-flow finishedDevelopment with the issues ${[wf, ...others].map(o => o.issue).sort((a, b) => a - b).join(', ')}, which moves the PR on once each issue is complete. ndev-flow goto --state <setup|interviewing|planning|developing> --reason <reason> still moves this issue alone.`)
   }
   if (to.state === 'done') {
     if (!wf.direct && !wf.prs.length) throw new Fail(1, `ndev-flow goto done: issue #${wf.issue} has no PR, so nothing is ready for a human. Nothing changed. Repair: ndev-flow started opens the draft PR.`)
@@ -1757,10 +1757,10 @@ Agent commands:
   addMigration --name <name> [--workdir <dir>]
   requestSecret --name <NAME>                    where a secret is set; never its value
   setSteering --steering auto --reason <why no human can answer>
+  skip --reason <r>     leave a phase that does not fit the work
+  goto --state <s> --reason <r>   go to any state
 
 Human commands:
-  skip --reason <r>     go on past the current phase
-  goto --state <s> [--reason <r>]   move the workflow
   mode --mode <m>       change the mode
   steering --steering auto|interactive
 

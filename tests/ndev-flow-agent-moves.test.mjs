@@ -96,6 +96,7 @@ test('one issue cannot goto past development alone while its PR carries another'
   const r = held.flow('goto', 'finishing', 'all done')
   assert.notEqual(r.status, 0)
   assert.match(r.stderr, /also carries #13/)
+  assert.match(r.stderr, /ndev flow goto/)
   assert.equal(held.state().state, 'developing')
 })
 
