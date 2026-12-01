@@ -587,7 +587,7 @@ module issue_workflow {
 
   action humanGotoTo(target: str): bool = gotoAs("human", target)
 
-  // REQ-0002: the agent moves the workflow as the human does: it never waits for a human to move it.
+  // The agent moves the workflow as the human does: it never waits for a human to move it.
   action agentSkip = all { wf.state != "wait", wf.state != "done", skipAs("agent") }
 
   action agentGoto = {

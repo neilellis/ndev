@@ -265,7 +265,7 @@ test('skip of setup goes to the first phase of the mode', () => {
 })
 
 test('skip has no way past finishing, done or a block, and names what to do', () => {
-  expect(afterSkip({ state: 'finishing' }, 'heavy')).toEqual({ refused: expect.stringContaining('goto done') })
+  expect(afterSkip({ state: 'finishing' }, 'heavy')).toEqual({ refused: expect.stringContaining('Call done, or call goto with a state and a reason') })
   expect(afterSkip({ state: 'blocked', previous: 'ci' }, 'heavy')).toEqual({ refused: expect.stringContaining('unblock') })
   expect('refused' in afterSkip({ state: 'done' }, 'heavy')).toBe(true)
 })

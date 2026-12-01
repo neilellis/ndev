@@ -12,9 +12,6 @@ author:
   - neilellis
 decided_by: ""
 verification: unassigned
-model:
-  - models/workflow/issue_workflow.qnt#agentSkip
-  - models/workflow/issue_workflow.qnt#agentGoto
 issues:
   - 347
 prs:
@@ -45,9 +42,12 @@ A move is a `skip` or a `goto`, by the agent or by the human. A skip of `ci` or 
 - File: scripts/export/flow/cli.ts
 - PR: https://github.com/neilellis/ndev/pull/349
 - Issue: https://github.com/neilellis/ndev/issues/347
+- File: hooks/workflow/watchdog.ts
+- File: hooks/workflow/interview-model.ts
 
 ## Notes
 
 ## Log
 
 - 2026-12-01: Created.
+- 2026-12-01: Model list removed: the issue-workflow model has no manifest. Verified by the CLI regression tests and the model's own tests, which formal-check runs.

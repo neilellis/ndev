@@ -1,0 +1,17 @@
+{
+  "requirement": "REQ-0002",
+  "checks": [
+    {
+      "name": "agent moves through the CLI",
+      "run": ["node", "--test", "tests/ndev-flow-agent-moves.test.mjs"],
+      "files": ["tests/ndev-flow-agent-moves.test.mjs"],
+      "proof": "^ℹ pass [1-9]\\d*$"
+    },
+    {
+      "name": "workflow model tests",
+      "run": ["scripts/ci/formal-check.sh"],
+      "files": ["scripts/ci/formal-check.sh", "models/workflow/issue_workflow.qnt", "models/workflow/issue_workflow_test.qnt"],
+      "proof": "^formal-check: .* [1-9]\\d* tests passed\\.$"
+    }
+  ]
+}
