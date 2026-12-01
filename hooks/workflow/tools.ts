@@ -20,7 +20,7 @@ import { CHANGE_MAP_LIMIT, buildChangeMap, changeMapBlock, withChangeBlock } fro
 import { takeScreenshots } from './screenshot'
 import { CHECKS_WAIT, gitCode, gitFolder, OWN_WAIT, pushNames, pushesOnly, RAW_GIT } from './git-guard.ts'
 import { liveCallEnd, liveCallFailed, liveCallStart, liveGitDir, liveName, livePath, readLive, shownArgs, shownValue, writeLive } from './live'
-import { ATTEMPT_LIMIT, BEFORE_REVIEW, MACHINES, afterSkip, hasPlanned, reopenState, MERGEABLE_BEFORE_DONE, afterStarted, afterTool, baseCheckScript, boardColumn, mayCommitToBase, mayMerge, maySkipReview, needsSmoke, nextStep, orcaView, hooksFiredBy, type OrcaView, type StageHook, FLOW, STATES } from './machine'
+import { ATTEMPT_LIMIT, BEFORE_REVIEW, MACHINES, MOVE_ON, afterSkip, hasPlanned, reopenState, MERGEABLE_BEFORE_DONE, afterStarted, afterTool, baseCheckScript, boardColumn, mayCommitToBase, mayMerge, maySkipReview, needsSmoke, nextStep, orcaView, hooksFiredBy, type OrcaView, type StageHook, FLOW, STATES } from './machine'
 import type { Facts, Position, State, Tool } from './machine'
 import { answeredRounds, answerText, commentBody, emptyFile, exitProblem, finishRound, interviewFileName, INTERVIEW_FILE_PATTERN, INTERVIEW_KEYS, interviewOnly, parseChatAnswers, parseRound, resultOf, roundMarkdown, startingAnswers } from './interview-model'
 import type { InterviewFile, InterviewRound } from './interview-model'
@@ -977,7 +977,7 @@ async function started($: EngineInterface, c: Ctx): Promise<string> {
       if (!info.isMain) claimFromMain = `PR #${n} of ${root} is ${prState}, so issue #${issue} did not join it: it has a new worktree, claimed from the main checkout ${info.main}.`
       joined = undefined
     } else if (joined && (joined.state === 'blocked' || joined.state === 'wait')) {
-      throw new Refuse(`Refused: ${whoOf(joined)} is in the state "${joined.state}", so issue #${issue} cannot join it now. Nothing changed. Repair: end that state first (unblocked, or /unblock <message> for a wait).`)
+      throw new Refuse(`Refused: ${whoOf(joined)} is in the state "${joined.state}", so issue #${issue} cannot join it now. Nothing changed. Repair: end that state first (unblocked, or /unblock <message> for a wait). ${MOVE_ON}`)
     }
   }
   if (!wf && !joined && root !== home) {
@@ -1256,7 +1256,7 @@ async function finishedInterview($: EngineInterface, c: Ctx): Promise<string> {
   return retryWorkflowSave('finishedInterview', async () => {
     const latest = await current($, c)
     const latestFacts = await factsFor($, latest.root, c.project, latest)
-    if (latest.state !== 'developing') throw new Refuse(`Refused: finishedInterview cannot save the base check for ${labelOf(latest)} in state "${latest.state}". Repair: call status and follow its next step.`)
+    if (latest.state !== 'developing') throw new Refuse(`Refused: finishedInterview cannot save the base check for ${labelOf(latest)} in state "${latest.state}". Repair: call status and follow its next step. ${MOVE_ON}`)
     if (receipt && (receipt.sha !== await head(latest.root, $) || receipt.script !== baseCheckScript(latestFacts.mode))) throw new Refuse(`Refused: the base check for ${labelOf(latest)} no longer matches its commit or mode. Repair: call finishedInterview again to check the current commit.`)
     latest.baseCheck = receipt
     await saveWorkflow($, latest)
@@ -2550,7 +2550,7 @@ async function addMigration($: EngineInterface, c: Ctx): Promise<string> {
   const name = text(args, 'name')
   if (!/^[a-z0-9_]+$/.test(name)) throw new Refuse(`Refused: the migration name ${JSON.stringify(name)} must hold only lower-case letters, digits and underscores.`)
   if (wf.direct || (!wf.prs[0] && !wf.prTitle)) throw new Refuse('Refused: this workflow has no PR, so nothing runs a migration after a merge. Add it with supabase migration new, and run it yourself.')
-  if (['setup', 'done', 'blocked', 'wait'].includes(wf.state)) throw new Refuse(`Refused: addMigration is not valid in the state "${wf.state}".`)
+  if (['setup', 'done', 'blocked', 'wait'].includes(wf.state)) throw new Refuse(`Refused: addMigration is not valid in the state "${wf.state}". Nothing changed. ${MOVE_ON}`)
   const workdir = text(args, 'workdir').replace(/\/$/, '')
   const prefix = workdir ? `${workdir}/` : ''
   if (!(await $.fs.exists(`${wf.root}/${prefix}supabase/config.toml`))) throw new Refuse(`Refused: ${wf.root}/${prefix}supabase/config.toml does not exist. Repair: run supabase init there, or pass workdir with the folder that holds supabase/.`)

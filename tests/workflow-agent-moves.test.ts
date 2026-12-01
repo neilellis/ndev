@@ -81,3 +81,13 @@ test('the agent ends a block itself with goto', async ($, on) => {
   expect(w.state()?.state).toBe('developing')
   expect(w.alerts).toEqual(['raise', 'withdraw'])
 })
+
+test('addMigration refused while blocked names skip and goto', async ($, on) => {
+  const w = engine(on)
+  await start($, w)
+  await tool($, 'blocked', { message: 'which database?' })
+  const r = await tool($, 'addMigration', { name: 'add_col' })
+  expect(r.isError).toBe(true)
+  expect(r.text).toContain('Call skip with a reason')
+  expect(r.text).toContain('goto with a state and a reason')
+})

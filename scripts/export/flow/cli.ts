@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 const HERE = dirname(fileURLToPath(import.meta.url))
 const bundled = existsSync(join(HERE, 'profile.json'))
 const workflowModules = bundled ? join(HERE, 'workflow') : resolve(HERE, '../../../hooks/workflow')
-const { BEFORE_REVIEW, MACHINES, MERGEABLE_BEFORE_DONE, afterSkip, afterStarted, afterTool, baseCheckScript, hasPlanned, hooksFiredBy, mayMerge, maySkipReview, needsSmoke, nextStep, orcaView } = await import(join(workflowModules, 'machine.ts'))
+const { BEFORE_REVIEW, MACHINES, MOVE_ON, MERGEABLE_BEFORE_DONE, afterSkip, afterStarted, afterTool, baseCheckScript, hasPlanned, hooksFiredBy, mayMerge, maySkipReview, needsSmoke, nextStep, orcaView } = await import(join(workflowModules, 'machine.ts'))
 const { CHANGE_TYPES, inferChangeTypes, isDocsOnly, isWebPath, requiredSmokeTypes, reviewerBrief } = await import(join(workflowModules, 'change-types.ts'))
 const { RECORDS_DIR, citedIds, issueRecordNotes, planLine, recordFileOf, summarise, traceProblems, verificationProblems } = await import(join(workflowModules, 'records.ts'))
 const { harnessSession } = await import(join(workflowModules, 'session.ts'))
@@ -648,6 +648,7 @@ function greenOrFail(wf: Workflow, sha: string): Checks {
 }
 const changedPaths = (wf: Workflow) => git(wf.root, 'diff', '--name-only', `origin/${wf.base}...HEAD`).stdout.split('\n').filter(Boolean)
 
+const moveOn = () => (standalone ? rewrite(MOVE_ON) : modernText(rewrite(MOVE_ON)))
 function rewrite(text: string, wf?: Workflow): string {
   const pr = wf?.prs?.[0] ?? '<pr>'
   return text
@@ -1431,7 +1432,7 @@ function interview(wf: Workflow, config: Config, args: Args) {
 }
 
 function finishedInterview(wf: Workflow, config: Config) {
-  if (!['developing', 'planning', 'hardening'].includes(wf.state)) throw new Fail(1, `Refused: finishedInterview is not valid in the state "${wf.state}". Nothing changed.`)
+  if (!['developing', 'planning', 'hardening'].includes(wf.state)) throw new Fail(1, `Refused: finishedInterview is not valid in the state "${wf.state}". Nothing changed. ${moveOn()}`)
   const notes: string[] = []
   if (!baseCheckScript(wf.mode as any)) notes.push(`Mode ${wf.mode} has no base check.`)
   else runBaseCheck(wf, notes)
@@ -2193,7 +2194,7 @@ function dispatchFlow(argv: string[], options: { json?: boolean }) {
     return report(wf, config, [`Workflow ${command} for #${wf.issue}.`])
   }
   if (command === 'interview') {
-    if (wf.state !== 'interviewing') throw new Fail(1, `Issue #${wf.issue} is ${wf.state}. An interview needs state interviewing.`)
+    if (wf.state !== 'interviewing') throw new Fail(1, `Issue #${wf.issue} is ${wf.state}. An interview needs state interviewing. ${moveOn()}`)
     const view = publicCli!.interviewRound(root, wf.issue, wf.mode as any, args)
     if (view) return { ...view, root, state: wf.state }
     return interview(wf, config, {})
@@ -2284,7 +2285,7 @@ function publicFollowUp(wf: Workflow, config: Config, args: Args, existing: numb
 function publicMigration(wf: Workflow, config: Config, args: Args) {
   const name = need(args, 'name')
   if (!/^[a-z0-9_]+$/.test(name)) throw new Fail(2, `Invalid migration name "${name}".`)
-  if (wf.direct || !wf.prs[0] || ['setup', 'done', 'wait', 'blocked'].includes(wf.state)) throw new Fail(1, `#${wf.issue} cannot add a PR migration in ${wf.state}.`)
+  if (wf.direct || !wf.prs[0] || ['setup', 'done', 'wait', 'blocked'].includes(wf.state)) throw new Fail(1, `#${wf.issue} cannot add a PR migration in ${wf.state}. ${moveOn()}`)
   const root = realpathSync(wf.root)
   const workdir = realpathSync(resolve(root, args.workdir || '.'))
   const under = (dir: string) => dir === root || dir.startsWith(root + '/')

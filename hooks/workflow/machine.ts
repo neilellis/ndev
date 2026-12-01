@@ -422,7 +422,8 @@ export function nextStep(state: State, facts: Facts): string {
   const step = stepText(state, facts)
   const human = `Tell the human: ${humanStep(state, facts)}`
   const options = facts.steering === 'interactive' ? `End your turn with these options for the human. ${human}` : `When you report to the human, give these options. ${human}`
-  if (state === 'done' || state === 'blocked' || state === 'wait') return `${step} ${options}`
+  if (state === 'done' || state === 'wait') return `${step} ${options}`
+  if (state === 'blocked') return `${step} ${MOVE_ON} ${options}`
   // A question at the end of a turn stops the work until the human answers it, and that human may be away.
   const question = 'Do not ask permission for a step that the plan already allows. If only the human can answer a question, call blocked.'
   return facts.steering === 'interactive' ? `${step} Report this checkpoint to the human in a short line. ${question} ${MOVE_ON} ${options}` : `${step} Continue without waiting. ${question} ${MOVE_ON} ${options}`

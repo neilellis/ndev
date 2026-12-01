@@ -207,8 +207,7 @@ test('every active state shows the agent how to move on by itself, and no state 
     const step = nextStep(state, facts({ mode, steering }))
     expect(step).not.toMatch(/only a human/i)
     if (state === 'done' || state === 'wait') continue
-    if (state === 'blocked') expect(step).toContain('call goto')
-    else expect(step).toContain('Call skip with a reason to leave this phase, or goto with a state and a reason')
+    expect(step).toContain('Call skip with a reason to leave this phase, or goto with a state and a reason')
   }
   expect(humanStep('blocked', facts())).toContain('unblocks the workflow itself')
 })

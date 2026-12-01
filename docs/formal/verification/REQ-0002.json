@@ -3,15 +3,47 @@
   "checks": [
     {
       "name": "agent moves through the CLI",
-      "run": ["node", "--test", "tests/ndev-flow-agent-moves.test.mjs"],
-      "files": ["tests/ndev-flow-agent-moves.test.mjs"],
+      "run": [
+        "node",
+        "--test",
+        "tests/ndev-flow-agent-moves.test.mjs"
+      ],
+      "files": [
+        "tests/ndev-flow-agent-moves.test.mjs"
+      ],
       "proof": "^ℹ pass [1-9]\\d*$"
     },
     {
       "name": "workflow model tests",
-      "run": ["scripts/ci/formal-check.sh"],
-      "files": ["scripts/ci/formal-check.sh", "models/workflow/issue_workflow.qnt", "models/workflow/issue_workflow_test.qnt"],
+      "run": [
+        "scripts/ci/formal-check.sh"
+      ],
+      "files": [
+        "scripts/ci/formal-check.sh",
+        "models/workflow/issue_workflow.qnt",
+        "models/workflow/issue_workflow_test.qnt"
+      ],
       "proof": "^formal-check: .* [1-9]\\d* tests passed\\.$"
     }
-  ]
+  ],
+  "judgement": {
+    "verdict": "counter-example",
+    "by": "a fresh Claude Opus 5.5 agent",
+    "evidence": "VERDICT: counter-example\n\n**Clause broken:** \"each refusal of a tool in the wrong state names `skip` and `goto`\". I found two cases where the refusal names neither, in states that are not `wait` or `done`.\n\n**Case 1 (plugin tool path): `addMigration` in `setup` or `blocked`**\n- The workflow is in `setup` or `blocked` and has a PR or a `prTitle`, so the earlier guard about having no PR does not fire. The agent calls `addMigration` with a valid name.\n- `/Users/neil/orca/workspaces/ndev/fing-annoying/hooks/workflow/tools.ts` line 2553:\n  ```ts\n  if (['setup', 'done', 'blocked', 'wait'].includes(wf.state)) throw new Refuse(`Refused: addMigration is not valid in the state \"${wf.state}\".`)\n  ```\n- The message does not mention `skip` or `goto`, and nothing adds `MOVE_ON` to it.\n- `addMigration` is in `STATE_TOOLS` (line 2744), and dispatch sends it to this function (line 2952). `current()` (lines 779–800) does not refuse it in either state. It is also listed in `KEEP_STATE_TOOLS` (line 760).\n- So this is a state-gated tool refused for the wrong state, without the `MOVE_ON` text that `wrong()` in `/Users/neil/orca/workspaces/ndev/fing-annoying/hooks/workflow/machine.ts` (line 60) adds.\n\n**Case 2 (CLI path): `ndev-flow finishedInterview` outside `developing`, `planning` or `hardening`**\n- For example, the workflow is in `interviewing`, `reviewing`, `ci` or `blocked`.\n- `/Users/neil/orca/workspaces/ndev/fing-annoying/scripts/export/flow/cli.ts` line 1434:\n  ```ts\n  if (!['developing', 'planning', 'hardening'].includes(wf.state)) throw new Fail(1, `Refused: finishedInterview is not valid in the state \"${wf.state}\". Nothing changed.`)\n  ```\n- `main()` (lines 1812–1818) prints `error.message` and exits with no other text. The only rewrite to `ndev-flow skip/goto` wording is at lines 664–665, and it only changes text that already says \"call skip with a reason\" or \"goto with a state and a reason\". This text says neither.\n\n**A weaker issue (next steps)**\n- In `blocked`, `nextStep` (`machine.ts` line 425) returns only the step text and the human options, without `MOVE_ON`. The step text at lines 389–390 names `unblocked` and `goto` but not `skip`.\n- Taken literally, \"each next step names `skip` and `goto`\" fails for `blocked`. Skip is refused in `blocked` (`afterSkip`, line 278), so this may be intended. I list it but do not rest the verdict on it.\n\n**What I checked and found consistent with the Statement**\n- **Who can move it:** `agentJump` (`tools.ts` 2123–2134) needs a reason and refuses only in `wait` and `done`. No human confirmation is asked.\n- **`goto`:** `jump` (2037–2120) lets `goto` reach any state in `GOTO_STATES` except the current one.\n- **The reason on the PR:** `jump` posts it as a PR comment, but only when `wf.prs[0] && !wf.direct`. There are two gaps I could not judge from these files:\n  - With no PR yet, or in direct mode, the reason is not posted anywhere.\n  - If posting the comment fails, the move still happens and only a note says so.\n- **Skip in some states:** skip is refused in `developed` and `finishing` (and in `blocked`), but those refusals name `goto`. Whether \"skip or goto\" means the agent needs both moves is ambiguous.\n- **Refusals that already comply:** `wrong()` adds `MOVE_ON`, and the `finishedInterview` refusal on the plugin path (`tools.ts` line 1253) appends `stepOf`. In `blocked`, though, `stepOf` itself does not name `skip` (the weaker issue above).\n- **Red checks:** at attempt 3, `finishedChecks` (line 1939) sends the agent to `skip`, `goto` or a follow-up rather than blocking.\n- **`blocked`:** `unblocked` returns to the previous state (`machine.ts` line 233), and `goto` leaves `blocked` and withdraws the alert.\n\n**Not judged:** I did not read `/Users/neil/orca/workspaces/ndev/fing-annoying/hooks/workflow/watchdog.ts`, `/Users/neil/orca/workspaces/ndev/fing-annoying/hooks/workflow/interview-model.ts`, `/Users/neil/orca/workspaces/ndev/fing-annoying/hooks/workflow/command.ts` or the Quint models. The CLI's `skip` and `goto` handlers were not read past the refusal paths. I did not run either check.\n",
+    "commit": "d1a44073fa6f40f2191be5ed383aeb06e6db788d",
+    "covers": {
+      "statement": "sha256:45760bd86862eec796a86d10f6dcd90d348ac46a4b49fa91823d7a417198420f",
+      "code hooks/workflow/tools.ts": "sha256:f610167106d651dba9197ffd0aba34d3c05fa8ed3e321194f8609d8d19fec99a",
+      "code hooks/workflow/machine.ts": "sha256:221b15a1a0ba56e4aa21b606be843b46571714e8d2a70892c075c6ee44d8d1fa",
+      "code hooks/workflow/command.ts": "sha256:8745c491aa50c9a3d3d4166aef57f953da33756a28b2fef0c48a63af258758f7",
+      "code scripts/export/flow/cli.ts": "sha256:9b1396a7ff853cdff0e40428a1373a125ecca7be43e24bb90f946c617d9d01bd",
+      "code hooks/workflow/watchdog.ts": "sha256:7027eb745cd799f36bf7a4560416609b74f3bd9fd467f52afd28fe510966c2d6",
+      "code hooks/workflow/interview-model.ts": "sha256:e41d36304dd028aa8f7068a18b1791908d661bb95c99fd47ba0fee7694b44c25",
+      "checks": "sha256:7e4f436651ca031f004549b7ff549733d9965dc7afddb15ff4d753bb3a41663b",
+      "check test tests/ndev-flow-agent-moves.test.mjs": "sha256:ee1e282ba4310518c0442a0818656d4de676ca9defa2fb0c8c871958d6f0d6fa",
+      "check test scripts/ci/formal-check.sh": "sha256:27aab555adc1f14c4e18e353a49c461319d98b2e20f27ba143097084e265afd6",
+      "check test models/workflow/issue_workflow.qnt": "sha256:fb19588f92939a30b75c8423cb7be39d748a1b9c5ee45a0da3f5cc53bcfefca1",
+      "check test models/workflow/issue_workflow_test.qnt": "sha256:9c3c1d44ffa8504d3fd66db0183305eeca23ef0d40ad2fbaa34b23dd17c8f47e"
+    }
+  }
 }
