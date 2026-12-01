@@ -79,7 +79,7 @@ The project file was `.neil-dev.json` before. `ndev` still reads `.neil-dev.json
 
 - `command` runs in `cwd` (relative to the project root), with `env` added to the environment.
 - `ready` is a URL or a path. The server is ready when the URL answers or the path exists. `timeout` is the seconds to wait for it, 60 by default.
-- `routes` are the pages to look at.
+- `routes` are optional hints: the pages that matter most. The Proof agent chooses its own pages, and sees these first. With no agent (the trivial tier), Proof snapshots these routes and the changed pages, or `/` when there are none.
 
 `ndev project dev-servers` lists them. `ndev project dev-servers start web` starts one and waits until it is ready.
 
@@ -94,7 +94,8 @@ The project file was `.neil-dev.json` before. `ndev` still reads `.neil-dev.json
     "schemes": ["light", "dark"],
     "label": "no-proof",
     "tiers": { "small": 50, "large": 400 },
-    "limits": { "standard": { "turns": 40, "budget": 3 }, "complex": { "turns": 100, "budget": 10 } }
+    "limits": { "standard": { "turns": 40, "budget": 3 }, "complex": { "turns": 100, "budget": 10 } },
+    "snapshots": { "maxRoutes": 10, "maxCells": 60, "maxCalls": 6 }
   }
 }
 ```
@@ -103,6 +104,7 @@ The project file was `.neil-dev.json` before. `ndev` still reads `.neil-dev.json
 - Add the label (`no-proof` by default) to one pull request to skip Proof for it.
 - `tiers` are the changed-line counts at which Proof does more checks.
 - `limits` cap the Proof agent for each tier: the most turns, and the most US dollars of one run.
+- `snapshots` caps the snapshots of one run: the most distinct routes, the most cells (a route at one viewport in one scheme), and the most calls of `ndev proof shoot`.
 - Proof reads these settings from the base branch, not from the pull request, so a pull request cannot turn off its own checks.
 
 `ndev proof plan --base <ref> [--pr <n> | --event <file>] [--proven <sha>]` shows what Proof will check, with no agent. It gives:
@@ -143,17 +145,21 @@ A check that the plan skips is `skipped`, with the reason. A collector that cann
 
 The body comes from `--body`, else from `gh` for the plan's pull request, else from `GITHUB_EVENT_PATH`.
 
-`ndev proof snapshots --out <dir> (--pr <n> | --local) [--routes <a,b>] [--base <ref>]` takes the screenshots for the `visual` check:
+`ndev proof snapshots --out <dir> (--pr <n> | --local) [--servers <list>] [--routes <a,b>] [--viewports <list>] [--schemes <list>] [--base <ref>]` takes screenshots by hand:
 
-1. It starts each dev server that has `routes`, and waits until it is ready.
+1. It starts each dev server, and waits until it is ready. A server with no `routes` gets `/`.
 2. It takes a screenshot of each route at each of the Proof `viewports`, in each of the `schemes`, at device scale 1 as JPEG quality 60. It also checks each page for overflow, small touch targets and low contrast.
 3. It stops the server, also when a step fails.
 4. It writes `grid.md` in `--out`: for each route, a table of viewports by schemes, with the findings under each image.
 
 - With `--pr <n>`, it pushes the images to the `ndev-proof-assets` branch under `pr-<n>/<commit>/`, and the grid links them. Each push adds a commit and keeps the images of other pull requests. The worktree must be clean.
 - With `--local`, it pushes nothing, and the grid links the images in `--out`.
-- With `--base <ref>`, it also starts the servers at the base commit, in a temporary worktree, and takes a before image of each route that the base lists. The grid then shows before and after side by side.
-- `--routes /,/settings` takes only these routes.
+- With `--base <ref>`, it also starts the servers at the base commit, in a temporary worktree, and takes a before image of each route. A route that the base does not serve has no before image. The grid then shows before and after side by side.
+- `--routes /,/settings` takes these routes of one server, listed or not. `--viewports` and `--schemes` take a subset of the Proof settings.
+
+`ndev proof routes [--servers <list>] [--base <ref>]` lists the pages of each dev server: the configured `routes` as hints, and for a Next.js app each page in `app/` and `pages/`, with its file. With `--base`, it marks the pages whose folder holds a changed file.
+
+`ndev proof shoot --server <name> --routes <list> --reason <text> [--viewports <list>] [--schemes <list>]` is the snapshot tool of the Proof agent. It works only inside `ndev proof run`, and exits 2 when the run refuses the request.
 
 The command stops with an error when a route does not load, a server does not start, or the screenshot tool cannot run. The message names the server, the route and the end of the server log. The screenshots need Playwright where the server runs (`npm i -D playwright`, then `npx playwright install chromium`).
 
@@ -166,7 +172,7 @@ The command stops with an error when a route does not load, a server does not st
 
 With `--local`, it posts nothing and prints the comment.
 
-`ndev proof run (--pr <n> | --local) [--base <ref>] [--out <dir>] [--body <file>]` does all the steps: plan, evidence, snapshots when the visual check runs, the verdict, and report. The base is `--base`, else `origin/$GITHUB_BASE_REF`. It keeps each file in `--out`, or in a new temporary folder.
+`ndev proof run (--pr <n> | --local) [--base <ref>] [--out <dir>] [--body <file>]` does all the steps: plan, evidence, the verdict with the snapshots that it chose, and report. The verdict records each snapshot request under `snapshots`. The base is `--base`, else `origin/$GITHUB_BASE_REF`. It keeps each file in `--out`, or in a new temporary folder.
 
 | Tier | Verdict |
 | --- | --- |

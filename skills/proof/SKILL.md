@@ -17,7 +17,7 @@ The environment gives each path:
 |---|---|
 | `NDEV_PROOF_PLAN` | The output of `ndev proof plan`: the tier, its reasons, and `checks.<check>.action` (`run` or `skip`). |
 | `NDEV_PROOF_EVIDENCE` | The output of `ndev proof evidence`: the request, and the facts for requirements, tests, model, docs and lessons. Under `request` are the pull request `body`, and the `number`, `title` and `body` of each issue that the body closes (`Closes`, `Fixes` or `Resolves #n`). |
-| `NDEV_PROOF_GRID` | The snapshot grid, when the visual check runs. The images are beside it. |
+| `NDEV_PROOF_TOOLS` | The address of the snapshot tool, when the visual check runs. `ndev proof shoot` reads it. |
 | `NDEV_PROOF_VERDICT` | The file that you write. |
 
 ## Read to the depth of the tier
@@ -26,6 +26,17 @@ The environment gives each path:
 - **Complex:** do the standard reading. Then read the code paths that the change touches: callers, callees and the tests of each changed function. Read the Quint models that the evidence names.
 
 Stop at the limits that the run gives you. If you cannot finish a check, mark it `not-run` with the reason. Do not guess a pass.
+
+## Plan the visual check
+
+When the plan runs the visual check, you choose what to look at. Proof gives the tools and checks each request.
+
+1. Run `ndev proof routes --base <base>`. It lists the pages of each dev server, marks the pages that the change touches, and gives the `routes` of `.ndev.json` as hints.
+2. From the diff, name the pages where each changed UI file shows. A shared component shows on each page that uses it. A dynamic page needs a real value, such as `/posts/1`.
+3. Run `ndev proof shoot --server <name> --routes /a,/b --reason "<which changed file shows on these pages>"`. Add `--viewports` or `--schemes` only to take fewer cells. The tool prints the path of each head image and of its base image: read each one.
+4. When a request exits 2, read the repair line and correct the request. A refused request costs no call. Stay inside the budget that the prompt gives.
+
+A visual pass with no snapshot, or after a snapshot failed, becomes `not-run`. Do not write `snapshots` in the verdict: Proof records your requests there.
 
 ## Judge each check
 

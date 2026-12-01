@@ -1,6 +1,6 @@
 ---
 name: proof-install
-description: "Install Proof, the check of each pull request before merge, in a project: write the GitHub workflow with ndev proof install, confirm the dev servers and routes with the human, start each server once, and try ndev proof run --local on a recent pull request. Use when the user asks to set up, install or add Proof to a project."
+description: "Install Proof, the check of each pull request before merge, in a project: write the GitHub workflow with ndev proof install, confirm the dev servers with the human, start each server once, and try ndev proof run --local on a recent pull request. Use when the user asks to set up, install or add Proof to a project."
 ---
 
 # Install Proof
@@ -10,7 +10,7 @@ Proof checks each pull request before merge. This skill sets it up in one projec
 ## Steps
 
 1. Run `ndev proof install <project-path> --dry-run`. Read the files that it lists and the dev servers that it found.
-2. Show the human each dev server: its name, command, folder, port and routes. Ask which routes the snapshots must cover. A route is a page path, for example `/` or `/settings`. Add the routes that the human names.
+2. Show the human each dev server: its name, command, folder and port. The install writes no `routes`: the Proof agent chooses the pages from the change (`ndev proof routes` lists them). Ask whether some pages must always be seen first, for example `/` or `/settings`. Add them as `routes` hints only when the human names them. With no agent, the trivial tier snapshots the hints and the changed pages, or `/`.
 3. Run `ndev proof install <project-path> --yes`. When the human changed the dev servers, edit `devServers` in `.ndev.json` after the install, not before: the install keeps dev servers that the file already has.
 4. Start each dev server once: `ndev project dev-servers start <name>`. When it fails, show the log that the error gives, fix the command, port or `ready` value with the human, and start it again. Stop it with `${CLAUDE_PLUGIN_ROOT}/scripts/work/worktree-env.sh stop --name <name>`.
 5. When the result names a missing Playwright, give the human the add command that it prints. Do not add it yourself.
