@@ -1870,10 +1870,13 @@ function atTheLimit(patch = {}) {
   return { p, fake, sha: headOf(p) }
 }
 const authoriseArgs = (sha, reason = 'Round 3 found a data loss defect') => ['flow', 'authorise-review', '--head', sha, '--reason', reason]
-const authorise = (p, fake, sha, reason) => confirmed(p.work, fake, authoriseArgs(sha, reason))
+function authorise(p, fake, sha, reason) {
+  const result = run(p.work, ndevBin, authoriseArgs(sha, reason), fake)
+  return { status: result.status, stdout: result.stdout + result.stderr }
+}
 function authorised(p, fake, sha, reason) {
-  const human = authorise(p, fake, sha, reason)
-  assert.equal(human.status, 0, human.stdout)
+  const agent = authorise(p, fake, sha, reason)
+  assert.equal(agent.status, 0, agent.stdout)
 }
 const finishArgs = ['finished-review', '--review', 'The authorised reviewer approved the fix', '--deadcode', 'None', '--remembered', 'None']
 const starts = fake => (readFileSync(fake.ORCA_LOG, 'utf8').match(/orchestration worker-start/g) || []).length
@@ -1889,7 +1892,7 @@ function refusedFinish(p, fake, pattern, extra = {}) {
   return result.stderr
 }
 
-test('after three real rounds a human authorises one review of HEAD, and finished-review accepts its approval of that commit', () => {
+test('after three real rounds the agent authorises one review of HEAD, and finished-review accepts its approval of that commit', () => {
   const p = project()
   const fake = reviewServices(p)
   setRecord(p, { noChecks: false })
@@ -1938,29 +1941,22 @@ test('after three real rounds a human authorises one review of HEAD, and finishe
   assert.match(readFileSync(fake.ORCA_LOG, 'utf8'), /orchestration worker-read --dispatch dispatch-4 --source transcript --cursor owr1_40/)
 })
 
-test('authorise-review changes nothing without the confirmation of a human in a terminal', () => {
+test('the agent that owns the workflow authorises one review itself, with no typed phrase', () => {
   const { p, fake, sha } = atTheLimit({ owner: { session: 'orca-worker', at: Date.now() } })
   const worker = { ...fake, ORCA_AGENT_SESSION_ID: 'orca-worker' }
   const before = readFileSync(p.file, 'utf8')
-  const request = answer(cli(p, authoriseArgs(sha).slice(1), worker)).nextAction
-  assert.deepEqual([request.action, request.confirmation], ['authorise-review', 'terminal'])
-  const piped = JSON.parse(output(flow(p, authoriseArgs(sha).slice(1), worker)))
-  assert.equal(piped.nextAction.confirmation, 'terminal')
-  const terminal = { cwd: p.work, env: { ...env, ...fake, ORCA_AGENT_SESSION_ID: '' } }
-  const mistyped = confirmInTerminal({ ...request, revision: request.revision + 1 }, [ndevBin, ...authoriseArgs(sha)], terminal)
-  assert.equal(mistyped.status, 1, mistyped.stdout)
-  assert.match(mistyped.stdout, /Confirmation did not match authorise-review for #7/)
+  refusedAuthorisation(p, { ...fake, ORCA_AGENT_SESSION_ID: 'another-session' }, sha, /orca-worker/)
   assert.equal(readFileSync(p.file, 'utf8'), before)
-  assert.equal(starts(fake), 0)
-  assert.equal(logged(fake.GH_LOG, 'comment').length, 0)
-  const human = confirmInTerminal(request, [ndevBin, ...authoriseArgs(sha)], terminal)
-  assert.equal(human.status, 0, human.stdout)
+  const result = answer(cli(p, authoriseArgs(sha).slice(1), worker))
+  assert.equal(result.nextAction, undefined)
+  assert.match(result.text, new RegExp(`Authorised one review of ${sha}`))
   assert.equal(recordOf(p).reviewAuthorisation.sha, sha)
   assert.equal(recordOf(p).owner.session, 'orca-worker')
   assert.equal(starts(fake), 1)
+  assert.doesNotMatch(logged(fake.GH_LOG, 'comment').at(-1), /typed phrase/)
 })
 
-test('authorise-review refuses, before it asks the human, anything but the unreviewed full HEAD at the round limit in Orca', () => {
+test('authorise-review refuses anything but the unreviewed full HEAD at the round limit in Orca', () => {
   const { p, fake, sha } = atTheLimit()
   const original = readFileSync(p.file, 'utf8')
   const cases = [
@@ -1992,7 +1988,7 @@ test('finished-review refuses every authorised review that does not approve HEAD
   const { p, fake, sha } = atTheLimit()
   authorised(p, fake, sha)
   const other = 'b'.repeat(40)
-  const fresh = /human runs ndev flow authorise-review --head [0-9a-f]{40}/
+  const fresh = /run ndev flow authorise-review --head [0-9a-f]{40}/
   const refix = /fix the findings.*ndev flow checkpoint.*authorise-review/i
   const unreadable = /check orca orchestration worker-show --dispatch dispatch-1/
   const authorisedRecord = readFileSync(p.file, 'utf8')
@@ -2249,34 +2245,20 @@ test('an approval from an incomplete history or a clipped answer is refused, and
   assert.equal(JSON.parse(output(flow(p, finishArgs, fake))).state, 'ci')
 })
 
-test('replacing a reviewer with an incomplete history warns the human in the prompt and in the audit comment', () => {
+test('replacing a reviewer with an incomplete history warns the agent in its output and in the audit comment', () => {
   const { p, fake, sha } = atTheLimit()
-  const first = answer(cli(p, authoriseArgs(sha).slice(1), fake)).nextAction
-  assert.ok(first)
-  assert.doesNotMatch(answer(cli(p, authoriseArgs(sha).slice(1), fake)).text, MAY_DROP)
-  authorised(p, fake, sha)
+  const first = answer(cli(p, authoriseArgs(sha).slice(1), fake))
+  assert.doesNotMatch(first.text, MAY_DROP)
   assert.doesNotMatch(commentText(fake), MAY_DROP)
   report(fake, 'dispatch-1', { messages: [approves(sha)], warnings: ['Older journal items were omitted from this page.'] })
-  const request = answer(cli(p, authoriseArgs(sha).slice(1), fake))
-  assert.match(request.text, MAY_DROP)
-  assert.match(request.text, /dispatch-1 \(review\).*Older journal items were omitted/s)
-  const human = confirmInTerminal(request.nextAction, [ndevBin, ...authoriseArgs(sha)], { cwd: p.work, env: { ...env, ...fake, ORCA_AGENT_SESSION_ID: '' } })
-  assert.equal(human.status, 0, human.stdout)
-  assert.match(human.stdout.split('> ')[0], MAY_DROP)
+  const second = answer(cli(p, authoriseArgs(sha).slice(1), fake))
+  assert.equal(second.nextAction, undefined)
+  assert.match(second.text, MAY_DROP)
+  assert.match(second.text, /dispatch-1 \(review\).*Older journal items were omitted/s)
+  assert.equal(starts(fake), 2)
   const audit = readFileSync(fake.GH_LOG, 'utf8').split(/^comment 9 /m).at(-1)
   assert.match(audit, MAY_DROP)
   assert.match(audit, /dispatch-1 \(review\).*Older journal items were omitted/s)
-})
-
-test('a warning that appears while the human confirms stops the authorisation', () => {
-  const { p, fake, sha } = atTheLimit()
-  authorised(p, fake, sha)
-  report(fake, 'dispatch-1', { messages: [said('assistant', text('No verdict.'))], lateWarning: 'Older journal items were omitted from this page.' })
-  const human = authorise(p, fake, sha)
-  assert.equal(human.status, 1, human.stdout)
-  assert.doesNotMatch(human.stdout.split('> ')[0], MAY_DROP)
-  assert.match(human.stdout, /changed while you confirmed/)
-  assert.equal(starts(fake), 1)
 })
 
 test('an ended reviewer that Orca can never read again is replaceable with a warning, and other read errors stay failures', () => {
@@ -2296,10 +2278,9 @@ test('an ended reviewer that Orca can never read again is replaceable with a war
   report(fake, 'dispatch-1', { state: 'failed', error: gone })
   const stderr = refusedFinish(p, fake, /dispatch-1 \(review\) is failed, and Orca cannot read its chat.*worker_identity_changed.*no longer resolves/s)
   assert.match(stderr, MAY_DROP)
-  const request = answer(cli(p, authoriseArgs(sha).slice(1), fake))
-  assert.match(request.text, /worker_identity_changed.*no longer resolves to its exact process/s)
-  assert.match(request.text, MAY_DROP)
-  authorised(p, fake, sha, 'The reviewer process is gone')
+  const agent = answer(cli(p, [...authoriseArgs(sha, 'The reviewer process is gone').slice(1)], fake))
+  assert.match(agent.text, /worker_identity_changed.*no longer resolves to its exact process/s)
+  assert.match(agent.text, MAY_DROP)
   const audit = readFileSync(fake.GH_LOG, 'utf8').split(/^comment 9 /m).at(-1)
   assert.match(audit, /worker_identity_changed.*no longer resolves to its exact process/s)
   assert.match(audit, MAY_DROP)
@@ -2373,7 +2354,7 @@ test('the authorised brief fences the issue as untrusted data, ends with the ove
     assert.match(rules, /Do not write ndev-review-verdict anywhere else/)
     assert.ok(whole.includes(createHash('sha256').update(spec).digest('hex')), `${audit}\n${whole}`)
   }
-  assert.match(whole, /does not prove that a person typed it/)
+  assert.match(whole, /The agent ran it, and no person confirmed it/)
   assert.doesNotMatch(whole, /A human authorised/)
 })
 
