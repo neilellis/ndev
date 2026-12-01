@@ -74,6 +74,11 @@ module light_test {
       .then(finishedChecksWith(false))
       .expect(wf.state == "ci" and wf.attempts == 3 and redStaysInPhase)
 
+  run lightMergedPrDoesNotBlockTest =
+    lightInCi
+      .then(humanMergesPr)
+      .then(watchdogBlocksClosedPr.fail())
+
   action lightInCi =
     lightAutoStart
       .then(finishedInterview)

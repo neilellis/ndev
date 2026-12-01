@@ -84,6 +84,7 @@ export const engine = (on: On, opts: Opts = {}) => {
   const ready: string[] = []
   const prompts: string[] = []
   const toasts: string[] = []
+  const notices: string[] = []
   const spawns: { subagentType?: string; prompt: string; cwd?: string }[] = []
   const modelCalls: { model: string; prompt: string; system?: string }[] = []
   const compacts: unknown[] = []
@@ -156,7 +157,7 @@ export const engine = (on: On, opts: Opts = {}) => {
     return { value: undefined }
   })
   on('ui.toast', (_, e) => { toasts.push(e.text); return { value: undefined } })
-  on('ui.notify', () => ({ value: undefined }) as never)
+  on('ui.notify', (_, e) => { notices.push(JSON.stringify(e)); return { value: undefined } })
   on('ui.open', () => ({ value: { isPlaced: true } }) as never)
   on('ui.close', () => ({ value: undefined }) as never)
   on('ui.status', (_, e) => { statuses.push(e.text); return { value: undefined } })
@@ -506,7 +507,7 @@ export const engine = (on: On, opts: Opts = {}) => {
     return carrier && carrier.state !== 'developing' ? carrier : own
   }
   liveFiles = files
-  return { commandNames, s, spawns, modelCalls, issueAsks, fills, orcaCalls, copies, gh, ready, prompts, toasts, compacts, pushes, commits, alerts, merges, steps, submodules, files, state, prRecord, issueRecord, timers, statuses }
+  return { commandNames, s, spawns, modelCalls, issueAsks, fills, orcaCalls, copies, gh, ready, prompts, toasts, notices, compacts, pushes, commits, alerts, merges, steps, submodules, files, state, prRecord, issueRecord, timers, statuses }
 }
 export type W = ReturnType<typeof engine>
 

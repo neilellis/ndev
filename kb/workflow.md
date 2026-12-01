@@ -4,7 +4,7 @@
 
 **The workflow keeps an agent on one issue from start to finish, and always in a clear state.** The agent calls a tool at each phase. The tool records the state, does the mechanical work, and returns the next step. You do not need to ask "are we done?".
 
-**The workflow is a guide, not a cage.** When a step does not fit the work, the agent moves the workflow itself: `skip(reason)` leaves the current phase, and `goto(state, reason)` goes to any state. With the CLI: `ndev flow skip <reason>` and `ndev flow goto <state> <reason>`. The PR records each move and who made it. Each next step and each refusal names these two tools. No state waits for a human to move it: `blocked` is only for a question that the human alone can answer, and the agent ends it with `unblocked` or `goto`. Red checks never block: past the attempt limit the refusal names the ways on.
+**The workflow is a guide, not a cage.** When a step does not fit the work, the agent moves the workflow itself: `skip(reason)` leaves the current phase, and `goto(state, reason)` goes to any state. With the CLI: `ndev flow skip <reason>` and `ndev flow goto <state> <reason>`. The PR records each move and who made it. Each next step and each refusal names these two tools. No state waits for a human to move it: `blocked` is only for a question that the human alone can answer, and the agent ends it with `unblocked` or `goto`. Red checks never block: past the attempt limit the refusal names the ways on. An agent that makes no progress gets a few reminders, then the human gets one notification and the reminders stop; the state stays, and the agent goes on when it resumes. A PR that merged before `done` prompts the agent to call `done`.
 
 To read this guide in a session, type `/flow guide`. A terminal shows the diagrams below as Mermaid source. A Markdown viewer draws them.
 
@@ -69,7 +69,7 @@ stateDiagram-v2
     smoke --> developing: followUp this_agent
     finishing --> developing: followUp this_agent
 
-    active --> blocked: blocked, or a stall
+    active --> blocked: blocked, or a PR closed with no merge
     blocked --> active: unblocked, goto, or /unblock message
     active --> wait: a wait tool
     wait --> active: the wait ends or gives up, /unblock message, an interrupt, the end of the turn or session, or started
@@ -140,7 +140,7 @@ flowchart TD
     reviewing & ci & smoke & finishing -->|"followUp('this_agent')"| developing
     reviewing & ci & smoke & finishing -->|"followUp('this_agent'), hack"| hardening
 
-    active["any active state"] -->|"blocked(message)<br/>or stalled with no progress"| blocked[[blocked<br/>keeps the previous state]]
+    active["any active state"] -->|"blocked(message), or the PR<br/>was closed with no merge"| blocked[[blocked<br/>keeps the previous state]]
     blocked -->|"unblocked(message) or /unblock message<br/>goes back to the previous state,<br/>goto(state, reason) goes anywhere"| active
     active -->|"waitFor, waitForURL, waitForProcessEnd,<br/>waitForSubAgent, waitForSeconds,<br/>waitForPR, waitForIssue,<br/>waitForState"| wait[[wait<br/>the tool call holds the agent,<br/>keeps the previous state]]
     wait -->|"the condition is true, attempts or timeout run out,<br/>/unblock message, an interrupt, or the end of the turn<br/>or session goes back to the previous state"| active

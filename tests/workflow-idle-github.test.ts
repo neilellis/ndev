@@ -244,24 +244,28 @@ test('a PR closed with no merge during the work reaches the human, and names the
   expect(w.state()?.blocked?.message).toContain('call goto with a state and a reason')
 })
 
-test('a PR merged during the review blocks, and the route that the message names ends the workflow', async ($, on) => {
+test('a PR merged before done does not block: the agent is told to call done, and done ends the workflow', async ($, on) => {
   const w = engine(on, { wf: { state: 'ci' }, pr: { state: 'closed', merged: true } })
   await start($, w)
   await idle(w)
-  expect(w.state()?.state).toBe('blocked')
-  expect(w.state()?.blocked?.message).toContain('calls unblocked, then done')
-  expect((await tool($, 'unblocked', { message: 'the PR merged' })).isError).toBe(false)
+  expect(w.state()?.state).toBe('ci')
+  expect(w.alerts).toEqual([])
+  expect(w.prompts.join('\n')).toContain('already merged. Call done')
   expect((await tool($, 'done', { message: 'merged early', remembered: 'nothing: merged by hand' })).isError).toBe(false)
   expect(w.state()?.state).toBe('done')
 })
 
-test('the same conflict after a second idle period reaches the human', async ($, on) => {
+test('the same conflict after a second idle period tells the human once, stops the reminders and keeps the state', async ($, on) => {
   const w = engine(on, { pr: { mergeable: false, mergeable_state: 'dirty' } })
   await start($, w)
   await idle(w)
   await idle(w)
-  expect(w.state()?.state).toBe('blocked')
-  expect(w.state()?.blocked?.message).toContain('merge conflicts')
+  await idle(w)
+  expect(w.state()?.state).toBe('developing')
+  expect(w.prompts.length).toBe(1)
+  expect(w.notices.length).toBe(1)
+  expect(w.notices[0]).toContain('merge conflicts')
+  expect(w.alerts).toEqual([])
 })
 
 test('in ci the agent is told not to wait, and the turn end gets no reminder', async ($, on) => {
@@ -333,13 +337,15 @@ test('green checks tell the agent to call finishedChecks', async ($, on) => {
   expect(w.prompts[0]).toContain('call finishedChecks')
 })
 
-test('the same red checks with no progress reach the human, and do not prompt for ever', async ($, on) => {
+test('the same red checks with no progress never block: the human is told once and the prompts stop', async ($, on) => {
   const w = engine(on, { wf: { state: 'ci' }, pr: { mergeable_state: 'unstable' }, checks: CHECKS({ name: 'unit tests', conclusion: 'failure' }) })
   await start($, w)
-  for (let i = 0; i < 4; i++) await poll(w)
+  for (let i = 0; i < 6; i++) await poll(w)
   expect(w.prompts.length).toBe(3)
-  expect(w.state()?.state).toBe('blocked')
-  expect(w.state()?.blocked?.message).toContain('unit tests (failure)')
+  expect(w.state()?.state).toBe('ci')
+  expect(w.alerts).toEqual([])
+  expect(w.notices.length).toBe(1)
+  expect(w.notices[0]).toContain('unit tests (failure)')
 })
 
 test('a failed read of GitHub is named, and is not taken for green', async ($, on) => {
@@ -351,7 +357,7 @@ test('a failed read of GitHub is named, and is not taken for green', async ($, o
   expect(w.toasts.join('\n')).toContain('checks')
 })
 
-test('checks stuck for an hour reach the agent, and then the human', async ($, on) => {
+test('checks stuck for an hour reach the agent, and then the human, with no block', async ($, on) => {
   const w = engine(on, { wf: { state: 'ci' }, checks: RUNNING })
   await start($, w)
   await poll(w, 61 * 60_000)
@@ -359,7 +365,8 @@ test('checks stuck for an hour reach the agent, and then the human', async ($, o
   expect(w.prompts[0]).toContain('unit tests')
   expect(w.prompts[0]).toContain('60 minutes')
   await poll(w, 61 * 60_000)
-  expect(w.state()?.state).toBe('blocked')
+  expect(w.state()?.state).toBe('ci')
+  expect(w.notices.length).toBe(1)
 })
 
 test('a person typing holds the read and the prompt', async ($, on) => {

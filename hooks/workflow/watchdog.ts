@@ -2,8 +2,8 @@
 // once. A session that sits idle for 20 minutes reads its PR, is compacted and gets the next step,
 // with any merge conflict or failed check. While checks run, this watches them for the agent, which
 // starts no wait of its own: the turn can end, and a prompt comes when they end or when one fails.
-// Repeating with no progress ends in `blocked`, so a stuck agent reaches the human and spends no
-// more tokens. GitHub calls are limited: a turn end makes none, the idle check makes one when the
+// Repeating with no progress tells the human once and stops the reminders, so a stuck agent spends no
+// more tokens. The state stays: a stall is not a question for the human, and the agent goes on when it resumes. GitHub calls are limited: a turn end makes none, the idle check makes one when the
 // PR is clean, and a read of the checks makes two, once in each check period.
 import { reportFault } from './bug-report'
 import { atom, read, update } from 'claude-code'
@@ -21,8 +21,8 @@ const CHECK_MS = 3 * 60_000 // A read of the checks costs two GitHub calls. NDEV
 const STUCK_MS = 60 * 60_000 // Checks pending this long are stuck, not slow.
 const TICK_MS = 60_000
 const NO_SESSION = /is not available in this mode: no session is bound/
-const TURN_END_LIMIT = 3 // Turn ends with no progress before the block.
-const IDLE_LIMIT = 1 // Idle nudges with no progress before the block.
+const TURN_END_LIMIT = 3 // Turn ends with no progress before the reminders stop.
+const IDLE_LIMIT = 1 // Idle nudges with no progress before the reminders stop.
 const LOST_SAVE_LIMIT = 3 // Ticks in a row that lose their save to another writer before it shows as a fault.
 
 // turnId is the turn that runs now, so the end of an older turn does not mark a newer one as ended.
@@ -150,9 +150,12 @@ async function nudge($: EngineInterface, wf: Workflow, project: LoadedConfig | u
   const print = await fingerprint($, wf, problems)
   if (await turnStarted($, wf)) return
   const count = wf.nudges.fingerprint === print ? wf.nudges.count : 0
-  // Model: models/workflow/issue_workflow.qnt#watchdogBlocksStall
-  if (count >= (why === 'idle' ? IDLE_LIMIT : TURN_END_LIMIT)) {
-    await blockWorkflow($, wf, `${labelOf(wf)} made no progress in the state "${wf.state}" after ${count} reminder(s).${problems.length ? ` ${problems.join(' ')}` : ''} When the agent resumes, it calls unblocked, or goto with a state and a reason, to go on.`)
+  const limit = why === 'idle' ? IDLE_LIMIT : TURN_END_LIMIT
+  if (count > limit) return
+  if (count === limit) {
+    wf.nudges = { count: count + 1, fingerprint: print }
+    await saveWorkflow($, wf)
+    $.ui.notify(`${labelOf(wf)} made no progress in the state "${wf.state}" after ${count} reminder(s), so the reminders stop until something changes. The state stays "${wf.state}".${problems.length ? ` ${problems.join(' ')}` : ''}`.slice(0, 400), { title: `ndev: #${wf.issue} is not moving` })
     return
   }
   wf.nudges = { count: count + 1, fingerprint: print }
@@ -310,11 +313,11 @@ async function prHealth($: EngineInterface, wf: Workflow): Promise<{ problems: s
     // Model: models/workflow/issue_workflow.qnt#watchdogSeesMerge
     if (wf.state === 'done' && all.every(h => h.merged)) wf.merged = true
     await saveWorkflow($, wf)
+    const unmerged = all.filter(h => !h.merged).map(h => `#${h.number}`)
+    if (wf.state === 'done') return { problems: [] }
+    if (!unmerged.length) return { problems: [`The PR of ${labelOf(wf)} is already merged. Call done with a message and remembered: it ends the workflow of a merged PR. If done refuses, its refusal names the route.`] }
     // Model: models/workflow/issue_workflow.qnt#watchdogBlocksClosedPr
-    if (wf.state !== 'done') {
-      const unmerged = all.filter(h => !h.merged).map(h => `#${h.number}`)
-      await blockWorkflow($, wf, unmerged.length ? `${labelOf(wf)} is in the state "${wf.state}", and its PR ${unmerged.join(', ')} was closed with no merge. The agent can reopen it, call goto with a state and a reason, or call followUp to carry the work elsewhere.` : `${labelOf(wf)} is in the state "${wf.state}", and its PR is already merged. The agent calls unblocked, then done with a message and remembered, which ends the workflow of a merged PR. If done refuses, its refusal names the route.`)
-    }
+    await blockWorkflow($, wf, `${labelOf(wf)} is in the state "${wf.state}", and its PR ${unmerged.join(', ')} was closed with no merge. Ask the human whether the work goes on. The agent can reopen the PR, call goto with a state and a reason, or call followUp to carry the work elsewhere.`)
     return { problems: [] }
   }
   const read0 = all[0]?.checks

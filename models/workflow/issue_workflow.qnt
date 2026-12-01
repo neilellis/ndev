@@ -628,7 +628,7 @@ module issue_workflow {
   }
 
   action watchdogBlocksClosedPr = all {
-    pr.life == "merged" or pr.life == "closed",
+    pr.life == "closed",
     not(HELD.contains(wf.state)),
     wf.state != "done",
     moved(wf, hold("blocked", wf.state), "watchdogBlocksClosedPr"),
@@ -648,14 +648,6 @@ module issue_workflow {
     pr.life == "open",
     pr.mergeable == "conflict",
     moved(wf, goTo("revising"), "watchdogReopensDone"),
-    iv' = iv, pr' = pr, branch' = branch, issue' = issue, jumped' = jumped,
-  }
-
-  action watchdogBlocksStall = all {
-    not(HELD.contains(wf.state)),
-    wf.state != "done",
-    wf.recorded,
-    moved(wf, hold("blocked", wf.state), "watchdogBlocksStall"),
     iv' = iv, pr' = pr, branch' = branch, issue' = issue, jumped' = jumped,
   }
 
@@ -747,7 +739,7 @@ module issue_workflow {
     humanUnblock, humanEndsWait, humanSkip, humanGoto, humanSetsMode, humanSetsInteractive, humanSetsAuto,
   }
 
-  action watchdogStep = any { watchdogBlocksClosedPr, watchdogSeesMerge, watchdogReopensDone, watchdogBlocksStall }
+  action watchdogStep = any { watchdogBlocksClosedPr, watchdogSeesMerge, watchdogReopensDone }
 
   action githubStep = any {
     ciEnds, baseMoves, reviewerComments, humanMergesPr, humanClosesPr, humanReopensPr,

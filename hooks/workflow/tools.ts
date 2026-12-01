@@ -431,7 +431,6 @@ export async function enterBlocked($: EngineInterface, wf: Workflow, message: st
 
 // The watchdog's way in: a stalled session blocks like any other.
 // Model: models/workflow/issue_workflow.qnt#watchdogBlocksClosedPr
-// Model: models/workflow/issue_workflow.qnt#watchdogBlocksStall
 export async function blockWorkflow($: EngineInterface, wf: Workflow, message: string): Promise<void> {
   if (wf.state === 'blocked' || wf.state === 'wait' || wf.state === 'done') return
   await enterBlocked($, wf, message, wf.state, 'watchdog')
