@@ -262,7 +262,7 @@ test('followUp issue_only files an issue and leaves the state as it was', () => 
   assert.equal(worktree.status, 2)
 })
 
-test('the human skips a phase and the steps say how the human acts', () => {
+test('a skip moves the phase on and the steps say how the human acts', () => {
   const p = project()
   ok(p.flow(['started', '--issue', '12', '--short-name', 'add-thing']), 'started')
   const blocked = p.flow(['blocked', '--message', 'Which colour?'])
@@ -380,7 +380,7 @@ test('done merges the PR when the project level lets the agent merge', () => {
   assert.match(r.stdout, /PR #7 is merged/)
 })
 
-test('a human skip of ci lets done pass on red checks, and goto uses the plugin list of states', () => {
+test('a skip of ci lets done pass on red checks, and goto uses the plugin list of states', () => {
   const p = project()
   ok(p.flow(['started', '--issue', '12', '--short-name', 'add-thing']), 'started')
   writeFileSync(join(p.work, 'a.py'), 'a = 1\n')
@@ -390,7 +390,7 @@ test('a human skip of ci lets done pass on red checks, and goto uses the plugin 
   ok(p.flow(['skip', '--reason', 'flaky runner']), 'skip ci')
   const checks = p.record().evidence.checks
   assert.equal(checks.byHuman, true)
-  assert.equal(checks.text, 'skipped by the human: flaky runner')
+  assert.equal(checks.text, 'skipped by the agent: flaky runner')
   p.setPr()
   const finished = p.flow(['done', '--message', 'Done.'])
   ok(finished, 'done')

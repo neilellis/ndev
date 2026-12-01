@@ -152,7 +152,7 @@ async function nudge($: EngineInterface, wf: Workflow, project: LoadedConfig | u
   const count = wf.nudges.fingerprint === print ? wf.nudges.count : 0
   // Model: models/workflow/issue_workflow.qnt#watchdogBlocksStall
   if (count >= (why === 'idle' ? IDLE_LIMIT : TURN_END_LIMIT)) {
-    await blockWorkflow($, wf, `${labelOf(wf)} made no progress in the state "${wf.state}" after ${count} reminder(s).${problems.length ? ` ${problems.join(' ')}` : ''}`)
+    await blockWorkflow($, wf, `${labelOf(wf)} made no progress in the state "${wf.state}" after ${count} reminder(s).${problems.length ? ` ${problems.join(' ')}` : ''} When the agent resumes, it calls unblocked, or goto with a state and a reason, to go on.`)
     return
   }
   wf.nudges = { count: count + 1, fingerprint: print }
@@ -313,7 +313,7 @@ async function prHealth($: EngineInterface, wf: Workflow): Promise<{ problems: s
     // Model: models/workflow/issue_workflow.qnt#watchdogBlocksClosedPr
     if (wf.state !== 'done') {
       const unmerged = all.filter(h => !h.merged).map(h => `#${h.number}`)
-      await blockWorkflow($, wf, unmerged.length ? `${labelOf(wf)} is in the state "${wf.state}", and its PR ${unmerged.join(', ')} was closed with no merge.` : `${labelOf(wf)} is in the state "${wf.state}", and its PR is already merged. Use /flow goto done if the work is finished.`)
+      await blockWorkflow($, wf, unmerged.length ? `${labelOf(wf)} is in the state "${wf.state}", and its PR ${unmerged.join(', ')} was closed with no merge. The agent can reopen it, or call goto with a state and a reason, or followUp to carry the work elsewhere.` : `${labelOf(wf)} is in the state "${wf.state}", and its PR is already merged. The agent calls done with a message and remembered, which ends the workflow of a merged PR.`)
     }
     return { problems: [] }
   }

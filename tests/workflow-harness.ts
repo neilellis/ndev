@@ -520,7 +520,7 @@ export const start = async ($: Dollar, w?: W) => {
   if (w) w.gh.length = 0 // fix-all-prs reads the repository at the start of a session; that is not the workflow.
 }
 // Each state tool names its issue. A test names it only when the issue is the point of the test.
-export const STATE_TOOLS = ['interview', 'setSteering', 'finishedPlan', 'finishedInterview', 'finishedHacking', 'checkpoint', 'finishedDevelopment', 'finishedReview', 'finishedChecks', 'finishedSmoke', 'finishedRevision', 'blocked', 'unblocked', 'done', 'followUp', 'addMigration', 'waitForSubAgent', 'waitForURL', 'waitForProcessEnd', 'waitForSeconds', 'waitFor', 'waitForPR', 'waitForIssue', 'waitForState']
+export const STATE_TOOLS = ['interview', 'setSteering', 'finishedPlan', 'finishedInterview', 'finishedHacking', 'checkpoint', 'finishedDevelopment', 'finishedReview', 'finishedChecks', 'finishedSmoke', 'finishedRevision', 'blocked', 'unblocked', 'skip', 'goto', 'done', 'followUp', 'addMigration', 'waitForSubAgent', 'waitForURL', 'waitForProcessEnd', 'waitForSeconds', 'waitFor', 'waitForPR', 'waitForIssue', 'waitForState']
 export let liveFiles: Map<string, string> | undefined
 // A test names its target only when the target is the point of the test: the issue, or its PR once it has moved on.
 export function callFor(name: string): Record<string, unknown> {

@@ -197,9 +197,20 @@ test('every state tells the human what they can do next, in each mode and steeri
   // The options follow the state and the facts.
   expect(humanStep('blocked', facts())).toContain('/unblock')
   expect(humanStep('wait', facts())).toContain('/unblock')
-  expect(humanStep('interviewing', facts({ steering: 'interactive' }))).toContain('/flow skip')
+  expect(humanStep('interviewing', facts({ steering: 'interactive' }))).toContain('tell the agent to go on without the interview')
   expect(humanStep('done', facts({ level: 'formal_project' }))).toContain('merge')
   expect(humanStep('done', facts({ merged: true }))).not.toContain('merge the PR')
+})
+
+test('every active state shows the agent how to move on by itself, and no state leaves the move to a human', () => {
+  for (const mode of ['light', 'heavy', 'hack'] as const) for (const steering of ['interactive', 'auto'] as const) for (const state of STATES) {
+    const step = nextStep(state, facts({ mode, steering }))
+    expect(step).not.toMatch(/only a human/i)
+    if (state === 'done' || state === 'wait') continue
+    if (state === 'blocked') expect(step).toContain('call goto')
+    else expect(step).toContain('Call skip with a reason to leave this phase, or goto with a state and a reason')
+  }
+  expect(humanStep('blocked', facts())).toContain('unblocks the workflow itself')
 })
 
 test('the attempt limit is three, as the flow chart says', () => {

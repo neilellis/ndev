@@ -1,5 +1,5 @@
 module light_test {
-  import issue_workflow(INIT_MODE = "light", MODE_SWITCH = false, MAX_ROUNDS = 3, HUMAN_JUMPS = false).* from "./issue_workflow"
+  import issue_workflow(INIT_MODE = "light", MODE_SWITCH = false, MAX_ROUNDS = 3, JUMPS = false).* from "./issue_workflow"
 
   run lightMergesAfterInterviewTest =
     initWith("poc", "interactive")
@@ -57,7 +57,7 @@ module light_test {
       .then(checkpointWith(true, false))
       .expect(pr.life == "open")
 
-  run lightRedChecksBlockAtLimitTest =
+  run lightRedChecksStayInCiAtLimitTest =
     initWith("small_project", "auto")
       .then(startedWith(false, false, false, false))
       .then(finishedInterview)
@@ -72,16 +72,7 @@ module light_test {
       .then(checkpointWith(true, false))
       .then(ciEndsWith("red"))
       .then(finishedChecksWith(false))
-      .expect(wf.state == "blocked" and wf.previous == "ci" and wf.attempts == 3)
-
-  run lightRedAfterUnblockAtLimitBlocksAgainTest =
-    lightRedChecksBlockAtLimitTest
-      .then(humanUnblock)
-      .expect(wf.state == "ci" and wf.attempts == 3)
-      .then(checkpointWith(true, false))
-      .then(ciEndsWith("red"))
-      .then(finishedChecksWith(false))
-      .expect(wf.state == "blocked" and wf.attempts == 4 and redPastLimitBlocks)
+      .expect(wf.state == "ci" and wf.attempts == 3 and redStaysInPhase)
 
   action lightInCi =
     lightAutoStart
@@ -203,7 +194,7 @@ module light_test {
 }
 
 module heavy_test {
-  import issue_workflow(INIT_MODE = "heavy", MODE_SWITCH = false, MAX_ROUNDS = 3, HUMAN_JUMPS = false).* from "./issue_workflow"
+  import issue_workflow(INIT_MODE = "heavy", MODE_SWITCH = false, MAX_ROUNDS = 3, JUMPS = false).* from "./issue_workflow"
 
   action heavyInterview =
     initWith("small_project", "interactive")
@@ -306,7 +297,7 @@ module heavy_test {
 }
 
 module hack_test {
-  import issue_workflow(INIT_MODE = "hack", MODE_SWITCH = false, MAX_ROUNDS = 3, HUMAN_JUMPS = false).* from "./issue_workflow"
+  import issue_workflow(INIT_MODE = "hack", MODE_SWITCH = false, MAX_ROUNDS = 3, JUMPS = false).* from "./issue_workflow"
 
   action hackStart =
     initWith("small_project", "interactive")
@@ -349,7 +340,7 @@ module hack_test {
 }
 
 module steered_test {
-  import issue_workflow(INIT_MODE = "light", MODE_SWITCH = true, MAX_ROUNDS = 3, HUMAN_JUMPS = true).* from "./issue_workflow"
+  import issue_workflow(INIT_MODE = "light", MODE_SWITCH = true, MAX_ROUNDS = 3, JUMPS = true).* from "./issue_workflow"
 
   run checkpointAfterGotoRefusesMergedPrTest =
     initWith("small_project", "auto")
@@ -458,5 +449,31 @@ module steered_test {
       .then(finishedInterview)
       .then(checkpointWith(true, false))
       .then(humanGotoTo("done"))
-      .expect(wf.state == "done" and wf.checksEv == "human")
+      .expect(wf.state == "done" and wf.checksEv == "skipped")
+
+  run agentSkipsRedChecksTest =
+    steeredAutoStart
+      .then(finishedInterview)
+      .then(checkpointWith(true, false))
+      .then(finishedDevelopmentWith(false))
+      .then(finishedReview)
+      .then(ciEndsWith("red"))
+      .then(finishedChecksWith(false))
+      .expect(wf.state == "ci")
+      .then(agentSkip)
+      .expect(wf.state == "finishing" and wf.checksEv == "skipped" and last == "agentSkip" and jumped)
+
+  run agentLeavesBlockWithGotoTest =
+    steeredAutoStart
+      .then(finishedInterview)
+      .then(agentHolds("blocked"))
+      .expect(wf.state == "blocked")
+      .then(agentGotoTo("developing"))
+      .expect(wf.state == "developing" and last == "agentGoto")
+
+  run agentGotoRefusesDuringWaitTest =
+    steeredAutoStart
+      .then(finishedInterview)
+      .then(agentHolds("wait"))
+      .then(agentGotoTo("ci").fail())
 }

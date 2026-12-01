@@ -642,7 +642,7 @@ function greenOrFail(wf: Workflow, sha: string): Checks {
   if (pr.mergeable === false) throw new Fail(1, `PR #${prOf(wf)} has merge conflicts with ${wf.base}. Merge origin/${wf.base} into the branch, resolve them (the ndev-resolving-merge-conflicts skill), and commit with ndev-flow checkpoint.`)
   const checks = readChecks(wf, sha)
   if (wf.direct && (checks.red.length || checks.pending.length)) throw new Fail(1, `Checks on ${sha} in ${wf.base}: ${[...checks.red, ...checks.pending].join(', ')}. Rerun ndev flow finished-checks when green.`)
-  if (checks.red.length) throw new Fail(1, `Checks failed on ${sha.slice(0, 8)}: ${checks.red.join(', ')}. Fix each one and commit with ndev-flow checkpoint, then wait with ${waitChecks(prOf(wf))}.`)
+  if (checks.red.length) throw new Fail(1, `Checks failed on ${sha.slice(0, 8)}: ${checks.red.join(', ')}. Fix each one and commit with ndev-flow checkpoint, then wait with ${waitChecks(prOf(wf))}. If a check fails for a cause outside this change, such as a flaky test or a broken runner, file it with ndev-flow followUp --mode issue_only, then leave the phase with ndev-flow skip --reason <reason>.`)
   if (checks.pending.length) throw new Fail(1, `Checks still run on ${sha.slice(0, 8)}: ${checks.pending.join(', ')}. Wait with one blocking call: ${waitChecks(prOf(wf))}. Then run ndev-flow finishedChecks again.`)
   return checks
 }
@@ -661,6 +661,9 @@ function rewrite(text: string, wf?: Workflow): string {
     .replaceAll('(kb/comments.md)', `(${HOME}/kb/comments.md)`)
     .replace(/run \/flow off <reason> to work on this issue without the workflow/g, 'stop using ndev-flow to work on this issue without the workflow')
     .replace(/\/flow skip <reason>/g, 'ndev-flow skip --reason <reason>')
+    .replace(/([Cc])all skip with (a|the) reason/g, (_, c) => `${c === 'C' ? 'Run' : 'run'} ndev-flow skip --reason <reason>`)
+    .replace(/(?:call )?goto with a state and a reason/g, 'run ndev-flow goto --state <state> --reason <reason>')
+    .replace(/call goto (\w+) with the reason/g, 'run ndev-flow goto --state $1 --reason <reason>')
     .replace(/\/unblock <([^>]+)>/g, 'ndev-flow unblocked --message <$1>')
     .replace(/\/flow unblock\b/g, 'ndev-flow unblocked')
     .replace(/\/flow goto <state>/g, 'ndev-flow goto --state <state>')
@@ -1235,7 +1238,7 @@ function finishedSmoke(wf: Workflow, config: Config, args: Args) {
   const required = MACHINES[wf.mode as 'light'].alwaysSmoke || requiredSmokeTypes((wf.changeTypes ?? []) as any).length > 0
   const sha = headSha(wf.root)
   if (!args.report && !args.skipped) throw new Fail(2, 'ndev-flow: finishedSmoke needs --report <what you tested, with the URL> or --skipped <reason>.')
-  if (args.skipped && required) throw new Fail(2, 'ndev-flow: this change requires its smoke test, and only a human can skip it, with ndev-flow skip --reason <reason>.')
+  if (args.skipped && required) throw new Fail(2, 'ndev-flow: this change expects its smoke test, so finishedSmoke does not take --skipped. Run it and give --report. If you cannot run it, leave the phase with ndev-flow skip --reason <reason>: the PR records it.')
   if (!standalone && !wf.direct) confirmPrHead(wf, readPr(wf, prOf(wf)), sha)
   comment(wf, wf.prs[0] || wf.issue, args.report ? `Smoke test of ${sha}\n\n${args.report}` : `Smoke test of ${sha} skipped: ${args.skipped}`)
   if (!standalone) {
@@ -1582,10 +1585,12 @@ function leaveInterviewFile(wf: Workflow, verb: string): string[] {
   return [`The chat round "${chatRound.title}" had no answers, and it is dropped.`]
 }
 
+const mover = () => (process.stdin.isTTY && process.stderr.isTTY ? 'human' : 'agent')
 function humanMove(wf: Workflow, config: Config, verb: string, to: Position, reason: string) {
   const from = wf.state
   const left = to.state !== 'interviewing' && (from === 'interviewing' || (['blocked', 'wait'].includes(from) && wf.previous === 'interviewing')) ? leaveInterviewFile(wf, verb) : []
-  const notes = [verb === 'skip' ? `Skipped ${from}: ${reason}` : `Moved by the human from ${from} to ${to.state}.`, ...left]
+  const by = mover()
+  const notes = [verb === 'skip' ? `Skipped ${from}: ${reason}` : `Moved by the ${by} from ${from} to ${to.state}: ${reason}`, ...left]
   const sha = headSha(wf.root)
   if (from === 'reviewing' && !['developing', 'planning', 'reviewing'].includes(to.state)) {
     if (wf.prs[0]) {
@@ -1596,9 +1601,9 @@ function humanMove(wf: Workflow, config: Config, verb: string, to: Position, rea
   }
   if (from === 'setup' && verb === 'skip') wf.noChecks = true
   if ((from === 'ci' && verb === 'skip') || (verb === 'goto' && ['finishing', 'smoke', 'done'].includes(to.state) && wf.evidence?.checks?.sha !== sha)) {
-    wf.evidence = { ...wf.evidence, checks: { sha, text: `skipped by the human: ${reason}`, byHuman: true } }
+    wf.evidence = { ...wf.evidence, checks: { sha, text: `skipped by the ${by}: ${reason}`, byHuman: true } }
   }
-  if (from === 'smoke' && verb === 'skip') wf.evidence = { ...wf.evidence, smoke: { sha, text: `skipped by the human: ${reason}` } }
+  if (from === 'smoke' && verb === 'skip') wf.evidence = { ...wf.evidence, smoke: { sha, text: `skipped by the ${by}: ${reason}` } }
   delete wf.blocked
   wf.attempts = 0
   wf.nudges = { count: 0 }
@@ -1608,7 +1613,7 @@ function humanMove(wf: Workflow, config: Config, verb: string, to: Position, rea
   save(wf)
   if (wf.prs[0] && !wf.direct) {
     const what = verb === 'skip' ? `skip "${from}", at ${sha.slice(0, 8)}: ${reason}` : `goto "${to.state}" from "${from}", at ${sha.slice(0, 8)}: ${reason}`
-    try { comment(wf, wf.prs[0], `The human ran ${FLOW} ${what}`) }
+    try { comment(wf, wf.prs[0], `The ${by} ran ${FLOW} ${what}`) }
     catch (error) { notes.push(`PR #${wf.prs[0]} does not record this ${verb}: ${(error as Error).message}. Repair: post the reason on PR #${wf.prs[0]} with ${FLOW} comment.`) }
   }
   return report(wf, config, notes)
@@ -1813,6 +1818,7 @@ function modernText(text: string) {
     .replace(/ndev flow started --issue (\S+)/g, 'ndev flow start $1')
     .replace(/ndev flow started\b/g, 'ndev flow start')
     .replace(/ndev flow skip --reason/g, 'ndev flow skip')
+    .replace(/ndev flow goto --state (\S+) --reason/g, 'ndev flow goto $1')
     .replace(/ndev flow goto --state/g, 'ndev flow goto')
     .replace(/ndev flow steering --steering/g, 'ndev flow steering')
     .replace(/ndev flow mode --mode/g, 'ndev flow mode')
@@ -2159,7 +2165,7 @@ function dispatchFlow(argv: string[], options: { json?: boolean }) {
   if (config.workflow === false && command !== 'on') throw new Fail(1, `Workflow is off in ${root}. Run ndev flow on --project.`)
   if (wf.off && command !== 'on' && command !== 'off') throw new Fail(1, `Workflow of #${wf.issue} is off: ${wf.off.reason}. Run ndev flow on.`)
   const elsewhere = ownedElsewhere(wf)
-  const human = command === 'skip' || command === 'goto' || command === 'on' || command === 'mode' || command === 'authorise-review' || command === 'steering' && !args.reason
+  const human = command === 'on' || command === 'mode' || command === 'authorise-review' || command === 'steering' && !args.reason
   if (elsewhere && command !== 'unblock' && !human) throw new Fail(1, elsewhere)
   if ((args.mode || wf.mode) === 'hack' && (args.steering || wf.steering) === 'auto') throw new Fail(2, 'Hack mode cannot use auto steering.')
   if (command === 'goto') refuseUnchanged(wf, 'state', gotoState(args))
@@ -2185,7 +2191,6 @@ function dispatchFlow(argv: string[], options: { json?: boolean }) {
     return interview(wf, config, {})
   }
   if (command === 'unblock') args.message ||= 'Unblocked by the human.'
-  if (command === 'skip') args.reason ||= 'Skipped by the human.'
   if (command === 'checkpoint' && wf.state === 'developing' && baseCheckScript(wf.mode) && !wf.baseCheck) throw new Fail(1, `Issue #${wf.issue} needs its base check before committing. Run ndev flow finished-interview.`)
   if (command === 'finished-smoke' && args.report && args.skipped) throw new Fail(2, 'Choose --report-file or --skipped.')
   if (command === 'follow-up') return publicFollowUp(wf, config, args, numbers?.['existing-issue'] || [])

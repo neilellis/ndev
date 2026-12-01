@@ -20,7 +20,7 @@ import { CHANGE_MAP_LIMIT, buildChangeMap, changeMapBlock, withChangeBlock } fro
 import { takeScreenshots } from './screenshot'
 import { CHECKS_WAIT, gitCode, gitFolder, OWN_WAIT, pushNames, pushesOnly, RAW_GIT } from './git-guard.ts'
 import { liveCallEnd, liveCallFailed, liveCallStart, liveGitDir, liveName, livePath, readLive, shownArgs, shownValue, writeLive } from './live'
-import { ATTEMPT_LIMIT, BEFORE_REVIEW, MACHINES, hasPlanned, reopenState, MERGEABLE_BEFORE_DONE, afterStarted, afterTool, baseCheckScript, boardColumn, mayCommitToBase, mayMerge, maySkipReview, needsSmoke, nextStep, orcaView, hooksFiredBy, type OrcaView, type StageHook, FLOW, STATES } from './machine'
+import { ATTEMPT_LIMIT, BEFORE_REVIEW, MACHINES, afterSkip, hasPlanned, reopenState, MERGEABLE_BEFORE_DONE, afterStarted, afterTool, baseCheckScript, boardColumn, mayCommitToBase, mayMerge, maySkipReview, needsSmoke, nextStep, orcaView, hooksFiredBy, type OrcaView, type StageHook, FLOW, STATES } from './machine'
 import type { Facts, Position, State, Tool } from './machine'
 import { answeredRounds, answerText, commentBody, emptyFile, exitProblem, finishRound, interviewFileName, INTERVIEW_FILE_PATTERN, INTERVIEW_KEYS, interviewOnly, parseChatAnswers, parseRound, resultOf, roundMarkdown, startingAnswers } from './interview-model'
 import type { InterviewFile, InterviewRound } from './interview-model'
@@ -77,7 +77,7 @@ export type Workflow = {
   evidence: { review?: Evidence; checks?: Evidence & { byHuman?: boolean }; smoke?: Evidence }
   // /flow off: the record stays, and the tools and reminders stop.
   off?: { at: number; reason: string }
-  // /flow skip in setup: the commits go on without the missing check scripts.
+  // A skip of setup: the commits go on without the missing check scripts.
   noChecks?: boolean
   // The heartbeat saw every PR merged or closed, so it reads GitHub no more.
   prsClosed?: boolean
@@ -1299,8 +1299,8 @@ async function mergedBeforeCheckpoint($: EngineInterface, wf: Workflow): Promise
 }
 const doneRoute = (state: State) =>
   MERGEABLE_BEFORE_DONE.includes(state) || state === 'finishing' ? 'call done with a message and remembered: it ends the workflow of a merged PR'
-    : BEFORE_REVIEW.includes(state) ? 'with its issue closed, call done with a message and remembered: it ends the workflow of a merged PR. While the issue is open, ask the human to run /flow goto reviewing, then call done'
-    : 'ask the human to run /flow goto reviewing, then call done with a message and remembered: it ends the workflow of a merged PR'
+    : BEFORE_REVIEW.includes(state) ? 'with its issue closed, call done with a message and remembered: it ends the workflow of a merged PR. While the issue is open, call goto reviewing with the reason, then call done'
+    : 'call goto reviewing with the reason, then call done with a message and remembered: it ends the workflow of a merged PR'
 const mergedRefusal = (pr: Pr, tool: string, sha: string, route = doneRoute('reviewing')) =>
   `Refused: PR #${pr.number} is merged, at ${pr.head.sha.slice(0, 8)}${pr.head.sha === sha ? '' : `, and HEAD is ${sha.slice(0, 8)}`}, so ${tool === 'checkpoint' ? 'its branch takes no commit that the PR would carry' : tool === 'finishedReview' ? 'a push to its branch reaches no PR' : 'there are no checks left for it'}. Nothing changed. Repair: ${route}. Done refuses while commits did not merge. File other work with followUp and the mode issue_only.`
 
@@ -1317,12 +1317,12 @@ async function isOpenAfterDone($: EngineInterface, wf: Workflow): Promise<boolea
 // meanwhile. The save then refuses, so checkpoint reads the record again and redoes the call: the Ndev-Op
 // trailer finds a commit that the last try made, so the redo neither commits nor pushes twice.
 const CHECKPOINT_TRIES = 3
-// In these states the last commit waits for the review, so only finishedReview, or a human's skip of the review, pushes it.
+// In these states the last commit waits for the review, so only finishedReview, or a skip of the review, pushes it.
 const holdsForReview = (state: string) => state === 'reviewing' || state === 'developed'
 // A hack keeps its commits on this computer until the review: in the hack, and in hardening.
 const holdsLocally = (state: State, mode: Mode) => state === 'hardening' || !!MACHINES[mode].localOnly?.includes(state)
 const LOCAL_PUSH_ROUTES = (state: State) => `${state === 'hardening' ? '' : 'call finishedHacking, harden the change, then '}call finishedDevelopment with the hardening evidence. finishedReview makes the first push.`
-const REVIEW_PUSH_ROUTES = 'finishedReview runs pre-ready-check.sh and pushes it. When that cannot pass, a human skips the review with /flow skip <reason>, and then checkpoint with no files pushes the held commit.'
+const REVIEW_PUSH_ROUTES = 'finishedReview runs pre-ready-check.sh and pushes it. When that cannot pass, call skip with the reason to leave the review, and then checkpoint with no files pushes the held commit.'
 // "developed" has no phase to skip: the review starts when each issue on the PR has called finishedDevelopment.
 const reviewPushRoutes = (state: string) => (state === 'reviewing' ? REVIEW_PUSH_ROUTES : `the review starts once each issue on the PR has called finishedDevelopment, and then ${REVIEW_PUSH_ROUTES}`)
 
@@ -1362,7 +1362,7 @@ async function checkpointOnce($: EngineInterface, c: Ctx): Promise<string> {
   if (!wf.pr) for (const o of await prSiblings($, wf)) if (!o.pr && (o.state === 'developed' || holdsLocally(o.state, (await factsFor($, o.root, project, o)).mode))) holders.push(o)
   const local = holdsLocally(wf.state, facts.mode)
   const hold = holdsForReview(wf.state) || local || holders.length > 0
-  // With no files, a checkpoint only pushes a held commit, such as after a human skips the review.
+  // With no files, a checkpoint only pushes a held commit, such as after a skip of the review.
   const held = (await git(wf.root, $, 'rev-parse', `origin/${wf.branch}`)).stdout.trim() !== before
   if (!files.length && !held && !(wf.prTitle && wf.op?.tool === 'checkpoint')) throw new Refuse(`Refused: checkpoint needs the files to commit, each by name.${wf.state === 'reviewing' ? ' With nothing more to commit, finishedReview goes on.' : ''}`)
   if (!files.length && local) throw new Refuse(`Refused: ${labelOf(wf)} is ${wf.state === 'hardening' ? 'in hardening' : 'in the hack'}, so its commits stay on this computer until the review, and checkpoint with no files does not push commit ${before.slice(0, 8)}. Nothing was pushed. Repair: ${LOCAL_PUSH_ROUTES(wf.state)}`)
@@ -1390,7 +1390,7 @@ async function checkpointOnce($: EngineInterface, c: Ctx): Promise<string> {
 }
 
 // An agent that followUp started has its own worktree and record, so the session's workflow does not
-// move. A worktree with no check scripts commits nothing, as in setup: only a human skips them.
+// move. A worktree with no check scripts commits nothing, as in setup, until a skip of setup.
 // The worktrees of the agents that followUp started from this session's workflow: each commits there through checkpoint.
 async function followUpAgentWorktrees($: EngineInterface): Promise<string[]> {
   const root = await read($, workflowRoot)
@@ -1935,13 +1935,9 @@ async function finishedChecks($: EngineInterface, c: Ctx): Promise<string> {
   if (checks.pending.length) throw new Refuse(`Refused: pending on ${sha.slice(0, 8)}: ${checks.pending.join(', ')}. Do not run a wait helper: the workflow watches them and prompts you when they end. If nothing else is open, end your turn.`)
   if (checks.red.length) {
     wf.attempts += 1
-    if (wf.attempts >= ATTEMPT_LIMIT) {
-      const notes = await enterBlocked($, wf, `The checks of #${wf.issue} failed ${wf.attempts} times: ${checks.red.join(', ')}`, wf.state, 'finishedChecks')
-      await saveWorkflow($, wf)
-      return answer($, wf, facts, notes)
-    }
     await saveWorkflow($, wf)
-    throw new Refuse(`Refused: red on ${sha.slice(0, 8)}: ${checks.red.join(', ')}. Attempt ${wf.attempts} of ${ATTEMPT_LIMIT}. Fix the cause with checkpoint, then call finishedChecks again.`)
+    const stuck = wf.attempts >= ATTEMPT_LIMIT ? ` This is attempt ${wf.attempts}, so stop retrying the same fix. If a check fails for a cause outside this change, such as a flaky test or a broken runner, file it with followUp and the mode issue_only, then call skip with the reason. If the change itself is wrong, call goto developing with the reason. Call blocked only for a question that the human alone can answer.` : ` Attempt ${wf.attempts}.`
+    throw new Refuse(`Refused: red on ${sha.slice(0, 8)}: ${checks.red.join(', ')}. Fix the cause with checkpoint, then call finishedChecks again.${stuck}`)
   }
   wf.attempts = 0
   wf.evidence.checks = { sha, text: `green: ${checks.green.join(', ') || 'this repository has no checks'}` }
@@ -1964,8 +1960,8 @@ async function finishedSmoke($: EngineInterface, c: Ctx): Promise<string> {
   const skipped = text(args, 'skipped')
   if (!report && !skipped) throw new Refuse('Refused: finishedSmoke needs a report, or skipped with the reason.')
   const required = requiredSmokeTypes(wf.changeTypes ?? [])
-  if (skipped && required.length) throw new Refuse(`Refused: the change types of #${wf.issue} hold ${required.join(', ')}, so finishedSmoke does not take skipped ("${skipped}"). Repair: smoke test HEAD (${sha.slice(0, 7)}) and give the report. Only a human can skip it, with /flow skip <reason>.`)
-  if (skipped && MACHINES[facts.mode].alwaysSmoke) throw new Refuse(`Refused: ${labelOf(wf)} is a hack, and hack mode requires a smoke test of each change, so finishedSmoke does not take skipped ("${skipped}"). Repair: smoke test HEAD (${sha.slice(0, 7)}) and give the report. Only a human can skip it, with /flow skip <reason>.`)
+  if (skipped && required.length) throw new Refuse(`Refused: the change types of #${wf.issue} hold ${required.join(', ')}, so finishedSmoke does not take skipped ("${skipped}"). Repair: smoke test HEAD (${sha.slice(0, 7)}) and give the report. If you cannot run it, call skip with the reason: the PR records it.`)
+  if (skipped && MACHINES[facts.mode].alwaysSmoke) throw new Refuse(`Refused: ${labelOf(wf)} is a hack, and hack mode requires a smoke test of each change, so finishedSmoke does not take skipped ("${skipped}"). Repair: smoke test HEAD (${sha.slice(0, 7)}) and give the report. If you cannot run it, call skip with the reason: the PR records it.`)
   if (skipped && !maySkipReview(facts.level)) throw new Refuse('Refused: a formal_project does not skip the smoke test. Run it and give the report.')
   if (report) {
     if (!report.includes(sha.slice(0, 7))) throw new Refuse(`Refused: the report does not name HEAD (${sha.slice(0, 7)}). Smoke test HEAD and name its sha.`)
@@ -2028,6 +2024,111 @@ async function unblocked($: EngineInterface, c: Ctx): Promise<string> {
   await move($, c, wf, 'unblocked', facts)
   await saveWorkflow($, wf)
   return answer($, wf, facts, notes)
+}
+
+export const GOTO_STATES: State[] = ['setup', 'interviewing', 'planning', 'developing', 'hardening', 'reviewing', 'ci', 'smoke', 'finishing', 'revising', 'done']
+export type Mover = 'human' | 'agent'
+export type Jump = { refused: string } | { from: State; notes: string[]; holds: string; reason: string }
+
+// skip and goto, for the agent and for the human alike: the workflow guides, and either can move it on.
+// Model: models/workflow/issue_workflow.qnt#jumpTo
+// Model: models/workflow/issue_workflow.qnt#skipAs
+// Model: models/workflow/issue_workflow.qnt#gotoAs
+export async function jump($: EngineInterface, wf: Workflow, facts: Facts, verb: 'skip' | 'goto', wanted: string | undefined, reason: string, by: Mover): Promise<Jump> {
+  const name = by === 'human' ? `/flow ${verb}` : verb
+  let to: State
+  if (verb === 'skip') {
+    const move = afterSkip({ state: wf.state, previous: wf.previous }, facts.mode, facts.steering)
+    if ('refused' in move) return move
+    to = move.state
+  } else {
+    if (!wanted || !GOTO_STATES.includes(wanted as State)) return { refused: `${name} needs one of: ${GOTO_STATES.join(', ')}.` }
+    if (wanted === wf.state) return { refused: `${name}: ${labelOf(wf)} is already in the state "${wf.state}". Nothing changed.` }
+    to = wanted as State
+  }
+  // Past development a PR has one record. One issue alone cannot go there while the PR has others.
+  if (!wf.pr && wf.prs[0] && !['setup', 'interviewing', 'planning', 'developing'].includes(to)) {
+    const others = (await readHeld($, wf.root)).issues.filter(o => o.issue !== wf.issue && o.prs[0] === wf.prs[0] && o.state !== 'done')
+    if (others.length) {
+      const all = [wf, ...others].map(o => o.issue).sort((a, b) => a - b).join(', ')
+      return { refused: `${name}: PR #${wf.prs[0]} also carries ${others.map(o => `#${o.issue} ("${o.state}")`).join(', ')}, so issue #${wf.issue} cannot go past development alone. Nothing changed. Repair: ${by === 'human' ? 'have the agent call' : 'call'} finishedDevelopment with the issues ${all}. Then ${name} works on the PR.` }
+    }
+  }
+  const from = wf.state
+  const now = await $.clock.now()
+  const notes: string[] = []
+  if (to === 'done') {
+    if (!wf.direct && !wf.prs.length) return { refused: `${name} done: ${labelOf(wf)} has no PR, so nothing is ready for a human. Nothing changed. ${by === 'human' ? 'Have the agent call' : 'Call'} started: it opens the draft PR.` }
+    const pushed = await git(wf.root, $, 'rev-parse', `origin/${wf.branch}`)
+    if (pushed.stdout.trim() !== (await head(wf.root, $))) return { refused: `${name} done: HEAD is not pushed to origin/${wf.branch}. Nothing changed. Go to finishing, and ${by === 'human' ? 'have the agent call' : 'call'} checkpoint with no files.` }
+  }
+  if ((from === 'interviewing' || (['blocked', 'wait'].includes(from) && wf.previous === 'interviewing')) && to !== 'interviewing') {
+    try {
+      await closeInterviewForHuman($, wf, `run ${name} again`)
+    } catch (error) {
+      if (error instanceof Refuse) return { refused: `${name}: ${error.message}` }
+      throw error
+    }
+  }
+  if (wf.blocked) {
+    const problem = await withdrawAlert($, wf.root, wf.blocked)
+    if (problem) notes.push(problem)
+    wf.blocked = undefined
+  }
+  // Only finishedReview marks the PR ready and pushes, so a move past it does that part here.
+  const pastReview = from === 'reviewing' && to !== 'developing' && to !== 'planning' && to !== 'reviewing'
+  let holds = ''
+  if (pastReview) {
+    if (wf.prs[0]) {
+      try {
+        const pr = await readPr($, wf.root, wf.repo, wf.prs[0])
+        // Model: models/workflow/issue_workflow.qnt#humanConvertsToDraft
+        if (pr.draft) await markReady($, wf.root, wf.repo, pr.number)
+      } catch (error) {
+        notes.push(`PR #${wf.prs[0]} was not marked ready: ${error instanceof Error ? error.message : String(error)}. Repair: gh pr ready ${wf.prs[0]}.`)
+      }
+    }
+    if ((await git(wf.root, $, 'rev-parse', `origin/${wf.branch}`)).stdout.trim() !== (await head(wf.root, $))) holds = ' A commit is held and not pushed: call checkpoint with no files.'
+  }
+  // A skip of the phase's check leaves evidence for `done`, marked with who decided it.
+  const sha = await head(wf.root, $)
+  const skipped = `skipped by the ${by}: ${reason}`
+  if (from === 'setup' && verb === 'skip') wf.noChecks = true
+  if ((from === 'ci' && verb === 'skip') || (verb === 'goto' && ['finishing', 'smoke', 'done'].includes(to) && wf.evidence.checks?.sha !== sha)) {
+    wf.evidence.checks = { sha, text: skipped, byHuman: true }
+  }
+  if (from === 'smoke' && verb === 'skip') wf.evidence.smoke = { sha, text: skipped }
+  wf.attempts = 0
+  wf.nudges = { count: 0 }
+  if (from === 'interviewing') notes.push(...(await endAsking($, wf)))
+  moved(wf, `${by}:${verb}`, { state: to }, now)
+  await saveWorkflow($, wf)
+  if (to === 'reviewing') {
+    notes.push(await startReview($, wf, facts))
+    await saveWorkflow($, wf)
+  }
+  if (wf.prs[0] && !wf.direct) {
+    const what = verb === 'skip' ? `skip "${from}", at ${sha.slice(0, 8)}: ${reason}` : `goto "${to}" from "${from}", at ${sha.slice(0, 8)}: ${reason}`
+    try {
+      await comment($, wf.root, wf.repo, wf.prs[0], `<!-- work-heavy-auto:workflow -->\n**work-heavy-auto:** ${by === 'human' ? 'The human ran /flow' : 'The agent ran'}: ${what}`)
+    } catch (error) {
+      notes.push(`The PR does not record this: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+  return { from, notes, holds, reason }
+}
+
+// Model: models/workflow/issue_workflow.qnt#agentSkip
+// Model: models/workflow/issue_workflow.qnt#agentGoto
+async function agentJump($: EngineInterface, c: Ctx, verb: 'skip' | 'goto'): Promise<string> {
+  const wf = await current($, c)
+  const facts = await factsFor($, wf.root, c.project, wf)
+  const reason = text(c.args, 'reason')
+  if (!reason) throw new Refuse(`Refused: ${verb} needs a reason, which goes on the PR. Nothing changed.`)
+  if (wf.state === 'wait') throw new Refuse(`Refused: ${labelOf(wf)} is held by a wait tool. Nothing changed. Let the wait end, then call ${verb} again.`)
+  const result = await jump($, wf, facts, verb, verb === 'goto' ? text(c.args, 'state') : undefined, reason, 'agent')
+  if ('refused' in result) throw new Refuse(result.refused.startsWith('Refused') ? result.refused : `Refused: ${result.refused}`)
+  return answer($, wf, facts, [`Moved from "${result.from}" to "${wf.state}": ${reason}.${result.holds}`, ...result.notes])
 }
 
 async function done($: EngineInterface, c: Ctx): Promise<string> {
@@ -2618,6 +2719,8 @@ const SPEC_LIST: Spec[] = [
   { name: 'finishedRevision', description: 'Each piece of feedback has an answer: go back to the checks.', properties: {}, required: [] },
   { name: 'blocked', description: 'Nothing can go on without the human. This raises a persistent notification and an Orca flag, and stops the reminders. Say what the human must do.', properties: { message: STR }, required: ['message'] },
   { name: 'unblocked', description: 'The block is resolved: withdraw the notification and go back to the earlier state.', properties: { message: STR }, required: [] },
+  { name: 'skip', description: 'The workflow is a guide. Leave the current phase and go to the next one, when this phase does not fit the work. The reason goes on the PR. A skip of ci or smoke counts as that evidence, for HEAD only.', properties: { reason: { ...STR, description: 'Why this phase does not fit' } }, required: ['reason'] },
+  { name: 'goto', description: 'The workflow is a guide. Go to any state, such as back to developing after a review finds a fault, or on from a block that you resolved. The reason goes on the PR.', properties: { state: { type: 'string', enum: GOTO_STATES }, reason: { ...STR, description: 'Why the workflow goes there' } }, required: ['state', 'reason'] },
   { name: 'done', description: 'All the work is complete. The tool checks all of it, lists every problem, and marks it done. It merges only when the project level lets the agent merge. remembered is needed only when the review stage was skipped: what you recorded in the docs and the wiki, or "nothing: <reason>".', properties: { message: STR, remembered: STR }, required: ['message'] },
   { name: 'followUp', description: 'File a new issue for work that does not belong to this issue, and act by mode: this_agent (this PR carries it), subagent, worktree (a new Orca workspace with a supervised worker and its own PR) or issue_only. With the mode worktree, issues names existing issues instead: nothing is filed, and one worker carries them all on one PR.', properties: { mode: { type: 'string', enum: ['this_agent', 'subagent', 'worktree', 'issue_only'] }, message: { ...STR, description: 'The first line is the issue title. With issues, it names the workspace, and the whole message is the brief for the worker' }, issues: { type: 'array', items: { type: 'number' }, description: 'Only with the mode worktree: the open issues that the one worker and PR carry' } }, required: ['mode', 'message'], forSubagents: true },
   { name: 'addMigration', description: 'Add a named Supabase migration, to run after the merge. This makes the empty migration file and lists it in the PR body. /ndev:merge runs it.', properties: { name: { ...STR, description: 'Lower-case letters, digits and underscores' }, workdir: { ...STR, description: 'The folder that holds supabase/, when it is not the root' }, newVersion: { type: 'boolean', description: 'Only for a listed migration, before the merge: give it a new version, such as when a newer migration reached the database first. The SQL moves to the new file, and the list names it.' }, adopt: { ...STR, description: 'The path, from the worktree root, of a migration file that already exists in supabase/migrations: list it as it is, with no rename or rewrite. Its file name must be <14-digit version>_<name>.sql. Not with newVersion.' } }, required: ['name'] },
@@ -2637,7 +2740,7 @@ const SPEC_LIST: Spec[] = [
 ]
 
 // Each of these acts on one workflow, so each names its issue.
-const STATE_TOOLS = new Set(['interview', 'setSteering', 'finishedPlan', 'finishedInterview', 'finishedHacking', 'checkpoint', 'finishedDevelopment', 'finishedReview', 'finishedChecks', 'finishedSmoke', 'finishedRevision', 'blocked', 'unblocked', 'done', 'followUp', 'addMigration', ...SPEC_LIST.filter(s => s.name.startsWith('wait')).map(s => s.name)])
+const STATE_TOOLS = new Set(['interview', 'setSteering', 'finishedPlan', 'finishedInterview', 'finishedHacking', 'checkpoint', 'finishedDevelopment', 'finishedReview', 'finishedChecks', 'finishedSmoke', 'finishedRevision', 'blocked', 'unblocked', 'skip', 'goto', 'done', 'followUp', 'addMigration', ...SPEC_LIST.filter(s => s.name.startsWith('wait')).map(s => s.name)])
 // These name an issue only. finishedDevelopment names its issues, and each other state tool takes issue or pr.
 const ISSUE_ONLY = new Set(['finishedPlan', 'waitForPR'])
 const SPECS: Spec[] = SPEC_LIST.map(s => {
@@ -2841,6 +2944,8 @@ async function dispatch($: EngineInterface, name: string, c: Ctx): Promise<strin
     case 'finishedRevision': return finishedRevision($, c)
     case 'blocked': return blocked($, c)
     case 'unblocked': return unblocked($, c)
+    case 'skip': return agentJump($, c, 'skip')
+    case 'goto': return agentJump($, c, 'goto')
     case 'done': return done($, c)
     case 'followUp': return followUp($, c)
     case 'addMigration': return addMigration($, c)
