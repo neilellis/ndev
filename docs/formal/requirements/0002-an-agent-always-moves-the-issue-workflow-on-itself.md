@@ -15,8 +15,10 @@ verification: unassigned
 model:
   - models/workflow/issue_workflow.qnt#agentSkip
   - models/workflow/issue_workflow.qnt#agentGoto
-issues: []
-prs: []
+issues:
+  - 347
+prs:
+  - 349
 ---
 
 ## Statement
@@ -41,6 +43,8 @@ A move is a `skip` or a `goto`, by the agent or by the human. A skip of `ci` or 
 - File: hooks/workflow/machine.ts
 - File: hooks/workflow/command.ts
 - File: scripts/export/flow/cli.ts
+- PR: https://github.com/neilellis/ndev/pull/349
+- Issue: https://github.com/neilellis/ndev/issues/347
 
 ## Notes
 
