@@ -2105,9 +2105,11 @@ function issueFromDescription(root: string, repo: string, args: Args) {
   return createIssueOnce(root, repo, [args.hotfix ? 'hotfix' : 'create', args['short-name']!], title, lines.join('\n').trim() || title)
 }
 
-const MOVES_STATE = /^(finished[-A-Z]|checkpoint$|done$|interview$|add-?[mM]igration$|addMigration$|revisit$|push-?[dD]raft$)/
-const withWayOn = (command: string | undefined, error: Fail) => {
-  if (error.code === 1 && command && MOVES_STATE.test(command) && !/ndev[- ]flow skip/.test(error.message)) error.message = `${error.message} ${moveOn()}`
+function withWayOn(command: string | undefined, error: Fail) {
+  const movesState = /^(finished[-A-Z]|checkpoint$|done$|interview$|add-?[mM]igration$|revisit$|push-?[dD]raft$)/
+  if (error.code !== 1 || !command || !movesState.test(command) || /ndev[- ]flow skip/.test(`${error.message} ${error.repair ?? ''}`)) return
+  if (error.repair) error.repair = `${error.repair} ${moveOn()}`
+  else error.message = `${error.message} ${moveOn()}`
 }
 export function runFlow(argv: string[], options: { json?: boolean } = {}): unknown {
   try { return dispatchFlow(argv, options) }
