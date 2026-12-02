@@ -55,9 +55,9 @@ test('a commit of documents in finishing goes to smoke when the smoke test is du
   expect(afterTool({ state: 'finishing' }, 'checkpoint', { ...facts, docsOnly: true })).toEqual({ state: 'finishing' })
 })
 
-test('the smoke step of a required test offers no skip to the agent, and tells how to test a document', () => {
+test('the smoke step of a required test offers no skipped report, names the skip of the phase, and tells how to test a document', () => {
   const docs = nextStep('smoke', { ...facts, changeTypes: ['docs'] })
-  expect(docs).toContain('/flow skip')
+  expect(docs).toContain('call skip with the reason')
   expect(docs).not.toContain('or with skipped')
   expect(docs).toContain('each changed document')
   expect(nextStep('smoke', { ...facts, changeTypes: ['backend'] })).toContain('or with skipped')

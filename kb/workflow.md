@@ -4,6 +4,8 @@
 
 **The workflow keeps an agent on one issue from start to finish, and always in a clear state.** The agent calls a tool at each phase. The tool records the state, does the mechanical work, and returns the next step. You do not need to ask "are we done?".
 
+**The workflow is a guide, not a cage.** When a step does not fit the work, the agent moves the workflow itself: `skip(reason)` leaves the current phase, and `goto(state, reason)` goes to any state. With the CLI: `ndev flow skip <reason>` and `ndev flow goto <state> <reason>`. The PR records each move and who made it. Each next step and each refusal names these two tools. No state waits for a human to move it: `blocked` is only for a question that the human alone can answer, and the agent ends it with `unblocked` or `goto`. Red checks never block: past the attempt limit the refusal names the ways on. An agent that makes no progress gets a few reminders, then the human gets one notification and the reminders stop; the state stays, and the agent goes on when it resumes. A PR that merged before `done` prompts the agent to call `done`.
+
 To read this guide in a session, type `/flow guide`. A terminal shows the diagrams below as Mermaid source. A Markdown viewer draws them.
 
 ## Repair an existing PR association
@@ -36,7 +38,6 @@ stateDiagram-v2
     [*] --> developing: started, hack mode
     [*] --> planning: started, auto steering, heavy mode
     [*] --> developing: started, auto steering, light mode
-    [*] --> blocked: started, a blocker is open
     setup --> interviewing: started again, interactive steering
     setup --> planning: started again, auto steering, heavy mode
     setup --> developing: started again, auto steering, light mode
@@ -67,8 +68,8 @@ stateDiagram-v2
     smoke --> developing: followUp this_agent
     finishing --> developing: followUp this_agent
 
-    active --> blocked: blocked, 3 failed attempts, or a stall
-    blocked --> active: unblocked, or /unblock message
+    active --> blocked: blocked, or a PR closed with no merge
+    blocked --> active: unblocked, goto, or /unblock message
     active --> wait: a wait tool
     wait --> active: the wait ends or gives up, /unblock message, an interrupt, the end of the turn or session, or started
     done --> [*]
@@ -104,9 +105,8 @@ flowchart TD
     session -->|"it has a prompt, a linked issue,<br/>an issue branch or a live record"| none
     ask -->|"issue or new issue"| none
     ask -->|"no workflow"| off([off for this session])
-    none([no workflow]) -->|"started(issue, shortName)"| checks{{"Issue open?<br/>Blockers closed?<br/>Worktree claimed?<br/>Check scripts exist?"}}
+    none([no workflow]) -->|"started(issue, shortName)"| checks{{"Issue open?<br/>Worktree claimed?<br/>Check scripts exist?<br/>(an open blocker is named, not a stop)"}}
     checks -->|"issue closed"| refused([refused: names the reason])
-    checks -->|"blocker open"| blocked
     checks -->|"check script missing"| setup[setup<br/>agent writes the scripts]
     setup -->|"started(issue) again"| checks
     checks -->|"interactive"| interviewing[interviewing<br/>questions in the pane]
@@ -126,7 +126,7 @@ flowchart TD
     reviewing -->|"finishedReview(review, deadcode, remembered)<br/>pre-ready, pre-push, push, mark PR ready"| ci[ci<br/>the plugin watches the checks]
     ci -->|"finishedChecks()<br/>green, web change, docs change, or preview in heavy mode"| smoke[smoke<br/>browser smoke test]
     ci -->|"finishedChecks()<br/>green, nothing to smoke"| finishing
-    ci -->|"checks red: refused, attempts + 1"| ci
+    ci -->|"checks red: refused, attempts + 1,<br/>names skip and goto from the third"| ci
     smoke -->|"finishedSmoke(report or skip reason)"| finishing[finishing]
     finishing -->|"done(message)<br/>all done checks pass"| done([done<br/>merged, or ready for a human])
     finishing -->|"unanswered feedback found"| revising
@@ -138,8 +138,8 @@ flowchart TD
     reviewing & ci & smoke & finishing -->|"followUp('this_agent')"| developing
     reviewing & ci & smoke & finishing -->|"followUp('this_agent'), hack"| hardening
 
-    active["any active state"] -->|"blocked(message)<br/>or 3 failed attempts<br/>or stalled with no progress"| blocked[[blocked<br/>keeps the previous state]]
-    blocked -->|"unblocked(message) or /unblock message<br/>goes back to the previous state"| active
+    active["any active state"] -->|"blocked(message), or the PR<br/>was closed with no merge"| blocked[[blocked<br/>keeps the previous state]]
+    blocked -->|"unblocked(message) or /unblock message<br/>goes back to the previous state,<br/>goto(state, reason) goes anywhere"| active
     active -->|"waitFor, waitForURL, waitForProcessEnd,<br/>waitForSubAgent, waitForSeconds,<br/>waitForPR, waitForIssue,<br/>waitForState"| wait[[wait<br/>the tool call holds the agent,<br/>keeps the previous state]]
     wait -->|"the condition is true, attempts or timeout run out,<br/>/unblock message, an interrupt, or the end of the turn<br/>or session goes back to the previous state"| active
 
@@ -179,14 +179,16 @@ Each tool is `mcp__ndev__<name>`. A call in the wrong state changes nothing, and
 | `hotfix(shortName, description, issue)` | Files an issue for an urgent fix, and gives it its own worktree and draft PR, with the workflow off there. The answer gives the hotfix instructions. See [hotfix](#hotfix). |
 | `finishedInterview(issue)` | For an issue that did not leave an interview, such as under auto steering. Runs the base check and records the result. Valid only in `developing`. It can run again. `checkpoint` and `finishedDevelopment` refuse until it has run. See [Checks](#checks). |
 | `finishedHacking(issue)` | Hack mode: the human agrees that the hack works. Moves to `hardening` and names the commits held on this computer. | The issue is not a hack, or it is not in `developing`. |
-| `checkpoint(issue or pr, message, files, changeTypes)`                     | Commits the named files and pushes. In `reviewing` it holds the commit. With no files, it pushes a held commit, but not in `reviewing` or `developed`: there the commit waits for `finishedReview`, and the refusal names that route and `/flow skip`. In `done` on an open PR, it commits and goes back to `ci`. In `reviewing`, `ci`, `smoke` or `revising` on a merged PR it commits nothing and names `done`. `changeTypes` is optional. See [Change types](#change-types). | A check script fails. In `done`, the PR is merged or closed, or there is no PR.                                                                                                                            |
+| `checkpoint(issue or pr, message, files, changeTypes)`                     | Commits the named files and pushes. In `reviewing` it holds the commit. With no files, it pushes a held commit, but not in `reviewing` or `developed`: there the commit waits for `finishedReview`, and the refusal names that route and `skip`. In `done` on an open PR, it commits and goes back to `ci`. In `reviewing`, `ci`, `smoke` or `revising` on a merged PR it commits nothing and names `done`. `changeTypes` is optional. See [Change types](#change-types). | A check script fails. In `done`, the PR is merged or closed, or there is no PR.                                                                                                                            |
 | `finishedDevelopment(issues, prs, message, files, body_file)`                    | Commits the named files for the listed issues. An optional `body_file` goes in its own section of the PR body, so the plan and its sign-off stay. A missing file refuses before the commit. It does not push. When each issue of the PR is complete, it starts the code review and lists the changed UI files. Until then, the listed issues wait in `developed`.                                                             | Changed files are not named. A record in force on the `Requirements:` line of the PR body does not link the PR in its Trace: the commit stays local. Repair: `ndev requirements link <REQ-NNNN> <PR URL>`, then commit the record.                                                                                                                     |
 | `finishedReview(issue or pr, review, deadcode, remembered)`                | Takes the results of the review and remember hooks. Runs `pre-ready-check.sh`, pushes, marks the PR ready.                                                                    | A field is empty. A `formal_project` sends `skipped:`. A check fails, and then nothing is pushed.                                                |
-| `finishedChecks(issue or pr)`                                            | Reads the checks of HEAD.                                                                                                                                                     | Checks are pending or red. HEAD is not pushed. The PR is merged: the refusal names `done`.                                                                                                   |
+| `finishedChecks(issue or pr)`                                            | Reads the checks of HEAD. Red checks stay in `ci` and never block. From the third attempt the refusal names the ways on: `followUp` and `skip` for a cause outside the change, `goto developing` for a wrong change. | Checks are pending or red. HEAD is not pushed. The PR is merged: the refusal names `done`.                                                                                                   |
 | `finishedSmoke(issue or pr, report)`                                       | Records the smoke test on HEAD.                                                                                                                                               | HEAD is not in the report. A `formal_project` sends `skipped:`.                                                                                  |
 | `finishedRevision(issue or pr)`                                          | Goes back to `ci` after you answer the feedback.                                                                                                                              | Feedback has no answer.                                                                                                                          |
 | `blocked(issue or pr, message)`                                            | Sends a notification that stays until you dismiss it, and flags the Orca worktree.                                                                                            | It is already blocked.                                                                                                                           |
 | `unblocked(issue or pr, message)`                                          | Removes the notification and the flag, and goes back to the previous state.                                                                                                   | It is not blocked.                                                                                                                               |
+| `skip(issue or pr, reason)` | Leaves the current phase and goes to the next one, as `/flow skip` does. The PR records the agent and the reason. A skip of `ci` or `smoke` is that evidence, for HEAD only. | The reason is empty. A wait holds the agent. The state has no phase to skip. |
+| `goto(issue or pr, state, reason)` | Goes to any state, as `/flow goto` does, also out of `blocked`. The PR records the agent and the reason. | The reason is empty. A wait holds the agent. The state is unknown or is the current one. `done` with no PR or with a commit not pushed. |
 | `waitForSubAgent(issue or pr, claude_agent_id, period, attempts, timeout)` | Holds the agent until the subagent ends.                                                                                                                                      | See [Wait tools](#wait-tools).                                                                                                                   |
 | `waitForURL(issue or pr, url, period, attempts, timeout)`                  | Holds the agent until the URL answers with a 2xx status.                                                                                                                      | See [Wait tools](#wait-tools). The URL is not http or https.                                                                                     |
 | `waitForProcessEnd(issue or pr, pid, period, attempts, timeout)`           | Holds the agent until the process ends. It cannot read the exit code.                                                                                                         | See [Wait tools](#wait-tools).                                                                                                                   |
@@ -308,7 +310,7 @@ Set `projectLevel` in `.ndev.json`. A project with no level behaves as `small_pr
 | `formal_project` | No                       | No                                      | When interactive | No                              |
 
 
-A migration file in the change that `addMigration` does not list is named at `finishedDevelopment`, and `done` refuses it, because nothing will run it after the merge. A human who knows that CI runs it can go on with `/flow goto done`.
+A migration file in the change that `addMigration` does not list is named at `finishedDevelopment`, and `done` refuses it, because nothing will run it after the merge. When CI runs it, the agent or a human can go on with `goto done` and the reason.
 
 When the agent can merge, `done` merges the PR. A PR with migrations is not merged by `done`: the reply tells the agent to load `ndev:merge`, which merges the PR and then runs the migrations.
 
@@ -321,7 +323,7 @@ The `interview` skill has the method. In this order, the agent reads each `.neil
 | Point | light | heavy |
 | ----- | ----- | ----- |
 | Questions | 5 first questions and 5 follow-ups for the issue, across all rounds | No limit. The last round confirms the shared understanding. |
-| `interview()` with no answered round | Goes on. The record says that no questions were asked. | Refused, unless `followUp` started the worker. A human can skip with `/flow skip <reason>`. |
+| `interview()` with no answered round | Goes on. The record says that no questions were asked. | Refused, unless `followUp` started the worker. The agent can call `skip` with the reason. |
 
 **The pane.** The pane shows one question at a time, with a review before the answers go. The review is a list with one box for each question: the full question, the answer in colour, the notes and an Edit button. A follow-up has a label, its chain of questions, and the answer that it follows, on the question and in the review. It has three ways to end:
 
@@ -400,7 +402,7 @@ Limit: `started` always takes the default branch as the base, and the worker cha
 | Hardening  | None                              | None                                                                                                                   | `finishedHacking` goes to `hardening`. Each test must fail on the base and pass on HEAD. `checkpoint` runs the full checks and still pushes nothing. `finishedDevelopment` needs `hardening` (the evidence), runs `pre-push-check.sh` and `gates.sh`, and puts the evidence on the PR |
 | Review     | One reviewer that the tool starts | Two reviewers that the tool starts: one for standards, one for the specification. A change of documents only gets one. | The two reviewers of heavy, and the agent runs `ndev:adversarial-review` |
 | `gates.sh` | Not run                           | Run at `finishedDevelopment`                                                                                           | Run at `finishedDevelopment` |
-| Smoke test | For a web or docs change          | For a web or docs change, or a preview                                                                                 | Always. `finishedSmoke` refuses `skipped`: only a human skips, with `/flow skip <reason>` |
+| Smoke test | For a web or docs change          | For a web or docs change, or a preview                                                                                 | Always. `finishedSmoke` refuses `skipped`: a `skip` of the phase records its reason |
 | Steering   | Either                            | Either                                                                                                                 | Interactive only. `started`, `create`, `setSteering`, `/flow`, `/dev mode` and `/dev steering` refuse to put hack and auto together |
 
 More work after the review (`followUp` with `this_agent`, an issue that joins the PR, `checkpoint` in `developed`) goes back to `developing` in light and heavy, and to `hardening` in hack.
@@ -665,7 +667,7 @@ Each tool answer, `/flow status`, `/flow epic status` and each reminder ends wit
 | State | The human can |
 |---|---|
 | `setup` | Wait, or run `/flow off <reason>` to work without the workflow. |
-| `interviewing` | Answer in the interview pane or the chat, or run `/flow skip <reason>`. In auto steering: run `/flow steering interactive` to take part. |
+| `interviewing` | Answer in the interview pane or the chat, or tell the agent to go on without the interview. In auto steering: run `/flow steering interactive` to take part. |
 | `planning` | Read the plan in the draft PR, then say go or ask for changes. |
 | `developing` | Wait, send a correction, or run `/flow status`. Light mode: run `/flow mode heavy` if the work has grown. Hack mode: say when the solution works. |
 | `hardening` | Wait, send a correction, or run `/flow status`. |
@@ -676,7 +678,7 @@ Each tool answer, `/flow status`, `/flow epic status` and each reminder ends wit
 | `finishing` | Wait, or add review comments on the PR. |
 | `done` | Read the PR and merge it (or tell the agent to merge, where the level lets it), or add review comments. When merged: start the next issue. |
 | `revising` | Add more comments on the PR, or wait for the replies. |
-| `blocked` | Do what the block asks, then run `/unblock <answer>`, or `/flow goto <state>`. |
+| `blocked` | Answer the block in the chat: the agent unblocks the workflow itself. `/unblock <answer>` also works. |
 | `wait` | Wait, or run `/unblock <message>` to end the wait now. |
 | epic `framing` | Answer the questions on what the epic is for, name the sources of its requirements, and sign off the one-page core idea and its acceptance examples. |
 | epic `researching` | Wait for the notes, or point the agent at what it should read. |
@@ -774,7 +776,7 @@ The verify checks refuse unless the PR is open and not a draft, its base is the 
 - When the blocker moves to `merged`, `epicIssue` names each sub-issue stacked on it and the instruction for its worker: `git fetch origin`, `git merge origin/<default branch>`, push with `checkpoint`, then `gh pr edit <PR> --repo <repo> --base <default branch>`. The tool sends nothing: the coordinator sends it. The worker merges and does not rebase: the branch is pushed, and others may have pulled it.
 - `stackedOn` stays until the verify checks pass. They refuse a PR whose base is not the default branch, and a stacked PR whose blocker is not `merged` in the record, each with its repair. So a stack merges from the bottom.
 
-Limits: as for a stacked triage group, the worker's `started` takes the default branch as the base and the worker changes only the base of the PR on GitHub. `started` can block on the open blocker, and the review, the sweep and `done` can count a file of the blocker, such as a migration, as the worker's; the brief names both repairs. A fix to a blocker's PR does not reach its stack by itself: the coordinator tells the stacked worker to merge the blocker's branch in. The head branch must be in `origin`; a PR from a fork cannot carry a stack.
+Limits: as for a stacked triage group, the worker's `started` takes the default branch as the base and the worker changes only the base of the PR on GitHub. `started` names the open blocker and the wait for it, and the review, the sweep and `done` can count a file of the blocker, such as a migration, as the worker's; the brief names both repairs. A fix to a blocker's PR does not reach its stack by itself: the coordinator tells the stacked worker to merge the blocker's branch in. The head branch must be in `origin`; a PR from a fork cannot carry a stack.
 
 The record is `.neil-dev.epic-<issue>.json` in the worktree root, git-ignored. While the session is bound to an epic that is not done, the system text carries one line with the epic, its state and the next step, so a compaction does not lose it. Only the main agent may call the tools.
 
@@ -816,7 +818,7 @@ If the change types hold `web` or `docs`, the smoke test is required:
 
 - `finishedChecks` goes to `smoke`. This applies in light mode too, and to a change of documents only.
 - `finishedSmoke` with `skipped` is refused, at each project level. The refusal names the types and the repair.
-- A human can still skip it, with `/flow skip <reason>`. The evidence records that a human skipped it.
+- The agent or a human can still skip the phase, with `skip` or `/flow skip <reason>`. The evidence records who skipped it.
 - A commit of documents in `finishing` goes to `smoke` when no smoke test has run. If a human skipped the checks or the smoke test, it stays in `finishing`.
 
 The smoke test of a document: read it as a reader sees it, on the preview or in the file view of the PR. Run each changed command and follow each changed link. The review of documents only stays short.

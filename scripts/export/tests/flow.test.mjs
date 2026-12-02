@@ -262,7 +262,7 @@ test('followUp issue_only files an issue and leaves the state as it was', () => 
   assert.equal(worktree.status, 2)
 })
 
-test('the human skips a phase and the steps say how the human acts', () => {
+test('a skip moves the phase on and the steps say how the human acts', () => {
   const p = project()
   ok(p.flow(['started', '--issue', '12', '--short-name', 'add-thing']), 'started')
   const blocked = p.flow(['blocked', '--message', 'Which colour?'])
@@ -380,7 +380,7 @@ test('done merges the PR when the project level lets the agent merge', () => {
   assert.match(r.stdout, /PR #7 is merged/)
 })
 
-test('a human skip of ci lets done pass on red checks, and goto uses the plugin list of states', () => {
+test('a skip of ci lets done pass on red checks, and goto uses the plugin list of states', () => {
   const p = project()
   ok(p.flow(['started', '--issue', '12', '--short-name', 'add-thing']), 'started')
   writeFileSync(join(p.work, 'a.py'), 'a = 1\n')
@@ -390,7 +390,7 @@ test('a human skip of ci lets done pass on red checks, and goto uses the plugin 
   ok(p.flow(['skip', '--reason', 'flaky runner']), 'skip ci')
   const checks = p.record().evidence.checks
   assert.equal(checks.byHuman, true)
-  assert.equal(checks.text, 'skipped by the human: flaky runner')
+  assert.equal(checks.text, 'skipped by the agent: flaky runner')
   p.setPr()
   const finished = p.flow(['done', '--message', 'Done.'])
   ok(finished, 'done')
@@ -646,22 +646,22 @@ test('finishedDevelopment says that a clean diff lowers no bar', () => {
   assert.match(developed.stdout, /Lowered-bar scan: found nothing against origin\/main\./)
 })
 
-test('a human goto out of the interview drops the open chat round, and refuses while answers are not on GitHub', () => {
+test('a goto out of the interview drops the open chat round, and refuses while answers are not on GitHub', () => {
   const p = project({ config: null })
   ok(p.flow(['started', '--issue', '12', '--short-name', 'add-thing']), 'started')
   const file = join(p.work, '.neil-dev.issue-12.json')
   const put = fields => writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), ...fields }))
   put({ rounds: [{ title: 'R', questions: [], answers: [{ id: 'a', selected: ['x'], other: '', notes: '' }], at: 1 }], posted: false })
-  const refused = p.flow(['goto', '--state', 'planning'])
+  const refused = p.flow(['goto', '--state', 'planning', '--reason', 'the decisions are settled'])
   assert.equal(refused.status, 1, refused.all)
   assert.match(refused.stderr, /not on GitHub/)
   assert.match(refused.stderr, /Nothing changed/)
   assert.equal(p.record().state, 'interviewing')
   put({ posted: true, interviewRev: 3, chatRound: { title: 'The login page', questions: [{ id: 'name', header: 'Name', question: 'What name?' }] } })
-  const same = p.flow(['goto', '--state', 'interviewing'])
+  const same = p.flow(['goto', '--state', 'interviewing', '--reason', 'back'])
   assert.equal(same.status, 1, same.all)
   assert.match(same.stderr, /already in the state "interviewing"/)
-  const moved = p.flow(['goto', '--state', 'planning'])
+  const moved = p.flow(['goto', '--state', 'planning', '--reason', 'the decisions are settled'])
   ok(moved, 'goto planning')
   assert.match(moved.stdout, /"The login page" had no answers/)
   assert.equal(p.record().state, 'planning')

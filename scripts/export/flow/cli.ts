@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 const HERE = dirname(fileURLToPath(import.meta.url))
 const bundled = existsSync(join(HERE, 'profile.json'))
 const workflowModules = bundled ? join(HERE, 'workflow') : resolve(HERE, '../../../hooks/workflow')
-const { BEFORE_REVIEW, MACHINES, MERGEABLE_BEFORE_DONE, afterSkip, afterStarted, afterTool, baseCheckScript, hasPlanned, hooksFiredBy, mayMerge, maySkipReview, needsSmoke, nextStep, orcaView } = await import(join(workflowModules, 'machine.ts'))
+const { BEFORE_REVIEW, MACHINES, MOVE_ON, MERGEABLE_BEFORE_DONE, afterSkip, afterStarted, afterTool, baseCheckScript, hasPlanned, hooksFiredBy, mayMerge, maySkipReview, needsSmoke, nextStep, orcaView } = await import(join(workflowModules, 'machine.ts'))
 const { CHANGE_TYPES, inferChangeTypes, isDocsOnly, isWebPath, requiredSmokeTypes, reviewerBrief } = await import(join(workflowModules, 'change-types.ts'))
 const { RECORDS_DIR, citedIds, issueRecordNotes, planLine, recordFileOf, summarise, traceProblems, verificationProblems } = await import(join(workflowModules, 'records.ts'))
 const { harnessSession } = await import(join(workflowModules, 'session.ts'))
@@ -287,7 +287,7 @@ const forgetPassedChecks = (root: string) => {
 function runCheck(wf: Workflow, check: string, args: string[] = [], declared: readonly string[] = []): string | undefined {
   const path = `${CHECK_DIR}/${check}`
   const dir = gitDir(wf.root)
-  if (wf.noChecks && !existsSync(join(wf.root, path))) return `${path} did not run: the human skipped the set-up.`
+  if (wf.noChecks && !existsSync(join(wf.root, path))) return `${path} did not run: the set-up was skipped.`
   const onBase = git(wf.root, 'cat-file', '-e', `origin/${wf.base}:${path}`).status === 0
   let script = join(wf.root, path)
   let outside: string | undefined
@@ -642,12 +642,13 @@ function greenOrFail(wf: Workflow, sha: string): Checks {
   if (pr.mergeable === false) throw new Fail(1, `PR #${prOf(wf)} has merge conflicts with ${wf.base}. Merge origin/${wf.base} into the branch, resolve them (the ndev-resolving-merge-conflicts skill), and commit with ndev-flow checkpoint.`)
   const checks = readChecks(wf, sha)
   if (wf.direct && (checks.red.length || checks.pending.length)) throw new Fail(1, `Checks on ${sha} in ${wf.base}: ${[...checks.red, ...checks.pending].join(', ')}. Rerun ndev flow finished-checks when green.`)
-  if (checks.red.length) throw new Fail(1, `Checks failed on ${sha.slice(0, 8)}: ${checks.red.join(', ')}. Fix each one and commit with ndev-flow checkpoint, then wait with ${waitChecks(prOf(wf))}.`)
+  if (checks.red.length) throw new Fail(1, `Checks failed on ${sha.slice(0, 8)}: ${checks.red.join(', ')}. Fix each one and commit with ndev-flow checkpoint, then wait with ${waitChecks(prOf(wf))}. If a check fails for a cause outside this change, such as a flaky test or a broken runner, file it with ndev-flow followUp --mode issue_only, then leave the phase with ndev-flow skip --reason <reason>.`)
   if (checks.pending.length) throw new Fail(1, `Checks still run on ${sha.slice(0, 8)}: ${checks.pending.join(', ')}. Wait with one blocking call: ${waitChecks(prOf(wf))}. Then run ndev-flow finishedChecks again.`)
   return checks
 }
 const changedPaths = (wf: Workflow) => git(wf.root, 'diff', '--name-only', `origin/${wf.base}...HEAD`).stdout.split('\n').filter(Boolean)
 
+const moveOn = () => (standalone ? rewrite(MOVE_ON) : modernText(rewrite(MOVE_ON)))
 function rewrite(text: string, wf?: Workflow): string {
   const pr = wf?.prs?.[0] ?? '<pr>'
   return text
@@ -661,6 +662,9 @@ function rewrite(text: string, wf?: Workflow): string {
     .replaceAll('(kb/comments.md)', `(${HOME}/kb/comments.md)`)
     .replace(/run \/flow off <reason> to work on this issue without the workflow/g, 'stop using ndev-flow to work on this issue without the workflow')
     .replace(/\/flow skip <reason>/g, 'ndev-flow skip --reason <reason>')
+    .replace(/([Cc])all skip with (a|the) reason/g, (_, c) => `${c === 'C' ? 'Run' : 'run'} ndev-flow skip --reason <reason>`)
+    .replace(/(?:call )?goto with a state and a reason/g, 'run ndev-flow goto --state <state> --reason <reason>')
+    .replace(/call goto (\w+) with the reason/g, 'run ndev-flow goto --state $1 --reason <reason>')
     .replace(/\/unblock <([^>]+)>/g, 'ndev-flow unblocked --message <$1>')
     .replace(/\/flow unblock\b/g, 'ndev-flow unblocked')
     .replace(/\/flow goto <state>/g, 'ndev-flow goto --state <state>')
@@ -1235,7 +1239,7 @@ function finishedSmoke(wf: Workflow, config: Config, args: Args) {
   const required = MACHINES[wf.mode as 'light'].alwaysSmoke || requiredSmokeTypes((wf.changeTypes ?? []) as any).length > 0
   const sha = headSha(wf.root)
   if (!args.report && !args.skipped) throw new Fail(2, 'ndev-flow: finishedSmoke needs --report <what you tested, with the URL> or --skipped <reason>.')
-  if (args.skipped && required) throw new Fail(2, 'ndev-flow: this change requires its smoke test, and only a human can skip it, with ndev-flow skip --reason <reason>.')
+  if (args.skipped && required) throw new Fail(2, 'ndev-flow: this change expects its smoke test, so finishedSmoke does not take --skipped. Run it and give --report. If you cannot run it, leave the phase with ndev-flow skip --reason <reason>: the PR records it.')
   if (!standalone && !wf.direct) confirmPrHead(wf, readPr(wf, prOf(wf)), sha)
   comment(wf, wf.prs[0] || wf.issue, args.report ? `Smoke test of ${sha}\n\n${args.report}` : `Smoke test of ${sha} skipped: ${args.skipped}`)
   if (!standalone) {
@@ -1428,7 +1432,7 @@ function interview(wf: Workflow, config: Config, args: Args) {
 }
 
 function finishedInterview(wf: Workflow, config: Config) {
-  if (!['developing', 'planning', 'hardening'].includes(wf.state)) throw new Fail(1, `Refused: finishedInterview is not valid in the state "${wf.state}". Nothing changed.`)
+  if (!['developing', 'planning', 'hardening'].includes(wf.state)) throw new Fail(1, `Refused: finishedInterview is not valid in the state "${wf.state}". Nothing changed. ${moveOn()}`)
   const notes: string[] = []
   if (!baseCheckScript(wf.mode as any)) notes.push(`Mode ${wf.mode} has no base check.`)
   else runBaseCheck(wf, notes)
@@ -1582,10 +1586,20 @@ function leaveInterviewFile(wf: Workflow, verb: string): string[] {
   return [`The chat round "${chatRound.title}" had no answers, and it is dropped.`]
 }
 
-function humanMove(wf: Workflow, config: Config, verb: string, to: Position, reason: string) {
+const mover = () => (process.stdin.isTTY && process.stderr.isTTY ? 'human' : 'agent')
+function jumpTo(wf: Workflow, config: Config, verb: string, to: Position, reason: string) {
   const from = wf.state
+  if (!wf.pr && wf.prs[0] && !['setup', 'interviewing', 'planning', 'developing'].includes(to.state)) {
+    const others = readdirSync(wf.root).map(name => /^\.neil-dev\.issue-(\d+)\.json$/.exec(name)?.[1]).filter((n): n is string => !!n).map(n => readRecord(wf.root, Number(n))).filter((o): o is Workflow => !!o && o.issue !== wf.issue && o.prs?.[0] === wf.prs[0] && o.state !== 'done')
+    if (others.length) throw new Fail(1, `ndev-flow ${verb}: PR #${wf.prs[0]} also carries ${others.map(o => `#${o.issue} ("${o.state}")`).join(', ')}, so issue #${wf.issue} cannot go past development alone. Nothing changed. Repair: ndev-flow finishedDevelopment with the issues ${[wf, ...others].map(o => o.issue).sort((a, b) => a - b).join(', ')}, which moves the PR on once each issue is complete. ndev-flow goto --state <setup|interviewing|planning|developing> --reason <reason> still moves this issue alone.`)
+  }
+  if (to.state === 'done') {
+    if (!wf.direct && !wf.prs.length) throw new Fail(1, `ndev-flow goto done: issue #${wf.issue} has no PR, so nothing is ready for a human. Nothing changed. Repair: ndev-flow started opens the draft PR.`)
+    if (git(wf.root, 'rev-parse', `origin/${wf.branch}`).stdout.trim() !== headSha(wf.root)) throw new Fail(1, `ndev-flow goto done: HEAD is not pushed to origin/${wf.branch}. Nothing changed. Repair: ndev-flow goto --state finishing --reason <reason>, then ndev-flow checkpoint with no files.`)
+  }
   const left = to.state !== 'interviewing' && (from === 'interviewing' || (['blocked', 'wait'].includes(from) && wf.previous === 'interviewing')) ? leaveInterviewFile(wf, verb) : []
-  const notes = [verb === 'skip' ? `Skipped ${from}: ${reason}` : `Moved by the human from ${from} to ${to.state}.`, ...left]
+  const by = mover()
+  const notes = [verb === 'skip' ? `Skipped ${from}: ${reason}` : `Moved by the ${by} from ${from} to ${to.state}: ${reason}`, ...left]
   const sha = headSha(wf.root)
   if (from === 'reviewing' && !['developing', 'planning', 'reviewing'].includes(to.state)) {
     if (wf.prs[0]) {
@@ -1596,9 +1610,9 @@ function humanMove(wf: Workflow, config: Config, verb: string, to: Position, rea
   }
   if (from === 'setup' && verb === 'skip') wf.noChecks = true
   if ((from === 'ci' && verb === 'skip') || (verb === 'goto' && ['finishing', 'smoke', 'done'].includes(to.state) && wf.evidence?.checks?.sha !== sha)) {
-    wf.evidence = { ...wf.evidence, checks: { sha, text: `skipped by the human: ${reason}`, byHuman: true } }
+    wf.evidence = { ...wf.evidence, checks: { sha, text: `skipped by the ${by}: ${reason}`, byHuman: true } }
   }
-  if (from === 'smoke' && verb === 'skip') wf.evidence = { ...wf.evidence, smoke: { sha, text: `skipped by the human: ${reason}` } }
+  if (from === 'smoke' && verb === 'skip') wf.evidence = { ...wf.evidence, smoke: { sha, text: `skipped by the ${by}: ${reason}` } }
   delete wf.blocked
   wf.attempts = 0
   wf.nudges = { count: 0 }
@@ -1608,7 +1622,7 @@ function humanMove(wf: Workflow, config: Config, verb: string, to: Position, rea
   save(wf)
   if (wf.prs[0] && !wf.direct) {
     const what = verb === 'skip' ? `skip "${from}", at ${sha.slice(0, 8)}: ${reason}` : `goto "${to.state}" from "${from}", at ${sha.slice(0, 8)}: ${reason}`
-    try { comment(wf, wf.prs[0], `The human ran ${FLOW} ${what}`) }
+    try { comment(wf, wf.prs[0], `The ${by} ran ${FLOW} ${what}`) }
     catch (error) { notes.push(`PR #${wf.prs[0]} does not record this ${verb}: ${(error as Error).message}. Repair: post the reason on PR #${wf.prs[0]} with ${FLOW} comment.`) }
   }
   return report(wf, config, notes)
@@ -1618,7 +1632,7 @@ function skip(wf: Workflow, config: Config, args: Args) {
   const reason = need(args, 'reason')
   const to = afterSkip({ state: wf.state as any, previous: wf.previous as any }, wf.mode as any, wf.steering as any)
   if ('refused' in to) throw new Fail(1, rewrite(to.refused, wf))
-  return humanMove(wf, config, 'skip', to, reason)
+  return jumpTo(wf, config, 'skip', to, reason)
 }
 
 function gotoState(args: Args) {
@@ -1632,7 +1646,7 @@ function refuseUnchanged(wf: Workflow, key: 'state' | 'mode' | 'steering', value
 function goto(wf: Workflow, config: Config, args: Args) {
   const state = gotoState(args)
   refuseUnchanged(wf, 'state', state)
-  return humanMove(wf, config, 'goto', { state }, args.reason?.trim() || `moved to ${state}`)
+  return jumpTo(wf, config, 'goto', { state }, need(args, 'reason'))
 }
 
 function setMode(wf: Workflow, config: Config, args: Args) {
@@ -1743,10 +1757,10 @@ Agent commands:
   addMigration --name <name> [--workdir <dir>]
   requestSecret --name <NAME>                    where a secret is set; never its value
   setSteering --steering auto --reason <why no human can answer>
+  skip --reason <r>     leave a phase that does not fit the work
+  goto --state <s> --reason <r>   go to any state
 
 Human commands:
-  skip --reason <r>     go on past the current phase
-  goto --state <s> [--reason <r>]   move the workflow
   mode --mode <m>       change the mode
   steering --steering auto|interactive
 
@@ -1801,6 +1815,7 @@ if (standalone) try {
   console.log(main(process.argv.slice(2)).text)
 } catch (error) {
   if (error instanceof Fail) {
+    withWayOn(process.argv[2], error)
     console.error(error.message)
     process.exit(error.code)
   }
@@ -1813,6 +1828,7 @@ function modernText(text: string) {
     .replace(/ndev flow started --issue (\S+)/g, 'ndev flow start $1')
     .replace(/ndev flow started\b/g, 'ndev flow start')
     .replace(/ndev flow skip --reason/g, 'ndev flow skip')
+    .replace(/ndev flow goto --state (\S+) --reason/g, 'ndev flow goto $1')
     .replace(/ndev flow goto --state/g, 'ndev flow goto')
     .replace(/ndev flow steering --steering/g, 'ndev flow steering')
     .replace(/ndev flow mode --mode/g, 'ndev flow mode')
@@ -2089,6 +2105,12 @@ function issueFromDescription(root: string, repo: string, args: Args) {
   return createIssueOnce(root, repo, [args.hotfix ? 'hotfix' : 'create', args['short-name']!], title, lines.join('\n').trim() || title)
 }
 
+function withWayOn(command: string | undefined, error: Fail) {
+  const movesState = /^(finished[-A-Z]|checkpoint$|done$|interview$|add-?[mM]igration$|revisit$|push-?[dD]raft$)/
+  if (error.code !== 1 || !command || !movesState.test(command) || /ndev[- ]flow skip/.test(`${error.message} ${error.repair ?? ''}`)) return
+  if (error.repair) error.repair = `${error.repair} ${moveOn()}`
+  else error.message = `${error.message} ${moveOn()}`
+}
 export function runFlow(argv: string[], options: { json?: boolean } = {}): unknown {
   try { return dispatchFlow(argv, options) }
   catch (error) {
@@ -2101,6 +2123,7 @@ export function runFlow(argv: string[], options: { json?: boolean } = {}): unkno
       e.repair = e.message.slice(repair + 8).trim()
       e.message = e.message.slice(0, repair).trim()
     }
+    withWayOn(argv[0], e)
     throw e
   }
 }
@@ -2159,7 +2182,7 @@ function dispatchFlow(argv: string[], options: { json?: boolean }) {
   if (config.workflow === false && command !== 'on') throw new Fail(1, `Workflow is off in ${root}. Run ndev flow on --project.`)
   if (wf.off && command !== 'on' && command !== 'off') throw new Fail(1, `Workflow of #${wf.issue} is off: ${wf.off.reason}. Run ndev flow on.`)
   const elsewhere = ownedElsewhere(wf)
-  const human = command === 'skip' || command === 'goto' || command === 'on' || command === 'mode' || command === 'authorise-review' || command === 'steering' && !args.reason
+  const human = command === 'on' || command === 'mode' || command === 'authorise-review' || command === 'steering' && !args.reason
   if (elsewhere && command !== 'unblock' && !human) throw new Fail(1, elsewhere)
   if ((args.mode || wf.mode) === 'hack' && (args.steering || wf.steering) === 'auto') throw new Fail(2, 'Hack mode cannot use auto steering.')
   if (command === 'goto') refuseUnchanged(wf, 'state', gotoState(args))
@@ -2179,13 +2202,12 @@ function dispatchFlow(argv: string[], options: { json?: boolean }) {
     return report(wf, config, [`Workflow ${command} for #${wf.issue}.`])
   }
   if (command === 'interview') {
-    if (wf.state !== 'interviewing') throw new Fail(1, `Issue #${wf.issue} is ${wf.state}. An interview needs state interviewing.`)
+    if (wf.state !== 'interviewing') throw new Fail(1, `Issue #${wf.issue} is ${wf.state}. An interview needs state interviewing. ${moveOn()}`)
     const view = publicCli!.interviewRound(root, wf.issue, wf.mode as any, args)
     if (view) return { ...view, root, state: wf.state }
     return interview(wf, config, {})
   }
   if (command === 'unblock') args.message ||= 'Unblocked by the human.'
-  if (command === 'skip') args.reason ||= 'Skipped by the human.'
   if (command === 'checkpoint' && wf.state === 'developing' && baseCheckScript(wf.mode) && !wf.baseCheck) throw new Fail(1, `Issue #${wf.issue} needs its base check before committing. Run ndev flow finished-interview.`)
   if (command === 'finished-smoke' && args.report && args.skipped) throw new Fail(2, 'Choose --report-file or --skipped.')
   if (command === 'follow-up') return publicFollowUp(wf, config, args, numbers?.['existing-issue'] || [])
@@ -2271,7 +2293,7 @@ function publicFollowUp(wf: Workflow, config: Config, args: Args, existing: numb
 function publicMigration(wf: Workflow, config: Config, args: Args) {
   const name = need(args, 'name')
   if (!/^[a-z0-9_]+$/.test(name)) throw new Fail(2, `Invalid migration name "${name}".`)
-  if (wf.direct || !wf.prs[0] || ['setup', 'done', 'wait', 'blocked'].includes(wf.state)) throw new Fail(1, `#${wf.issue} cannot add a PR migration in ${wf.state}.`)
+  if (wf.direct || !wf.prs[0] || ['setup', 'done', 'wait', 'blocked'].includes(wf.state)) throw new Fail(1, `#${wf.issue} cannot add a PR migration in ${wf.state}. ${moveOn()}`)
   const root = realpathSync(wf.root)
   const workdir = realpathSync(resolve(root, args.workdir || '.'))
   const under = (dir: string) => dir === root || dir.startsWith(root + '/')
