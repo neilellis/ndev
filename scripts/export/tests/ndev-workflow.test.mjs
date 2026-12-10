@@ -139,8 +139,8 @@ test('confirmation and incompatible hack/auto settings leave the revision untouc
   const mode = flow(p, ['mode', 'hack'])
   assert.equal(mode.status, 2)
   assert.match(mode.stderr, /hack.*auto/i)
-  const skip = JSON.parse(output(flow(p, ['skip', 'No review'])))
-  assert.ok(skip.nextAction)
+  const switched = JSON.parse(output(flow(p, ['mode', 'heavy'])))
+  assert.ok(switched.nextAction)
   assert.equal(readFileSync(p.file, 'utf8'), original)
 })
 
@@ -1395,12 +1395,11 @@ test('mode reads the issue override before the worktree and project settings, an
   assert.deepEqual(JSON.parse(readFileSync(join(p.work, '.ndev.json'), 'utf8')), { mode: 'light' })
 })
 
-test('a human skip records the reason on the PR and moves only to the next phase', () => {
+test('a skip needs no confirmation, records the reason on the PR and moves only to the next phase', () => {
   const p = project()
   const fake = services(p)
   setRecord(p, { mode: 'heavy', steering: 'interactive', state: 'planning' })
-  const human = confirmed(p.work, fake, ['flow', 'skip', 'Plan agreed on the call'])
-  assert.equal(human.status, 0, human.stdout)
+  answer(cli(p, ['skip', 'Plan agreed on the call'], fake))
   const wf = recordOf(p)
   assert.equal(wf.state, 'developing')
   assert.deepEqual(wf.history.at(-1).tool, 'skip')
@@ -1409,38 +1408,28 @@ test('a human skip records the reason on the PR and moves only to the next phase
   assert.match(posted, /skip "planning".*Plan agreed on the call/)
 })
 
-test('a human confirms a structured worker skip from their own terminal, and the worker keeps the workflow', () => {
+test('the worker that owns the workflow skips by itself, and another session is refused', () => {
   const p = project()
   const fake = services(p)
   const worker = { ...fake, ORCA_AGENT_SESSION_ID: 'orca-worker' }
   setRecord(p, { mode: 'heavy', steering: 'interactive', state: 'planning', owner: { session: 'orca-worker', at: Date.now() } })
   const before = readFileSync(p.file, 'utf8')
-  const request = answer(cli(p, ['skip', 'Plan agreed on the call'], worker)).nextAction
-  assert.equal(request.confirmation, 'terminal')
-  assert.equal(readFileSync(p.file, 'utf8'), before)
   assert.match(refusal(cli(p, ['skip', 'Plan agreed on the call'], fake), 1).message, /orca-worker owns the workflow of #7/)
   assert.equal(readFileSync(p.file, 'utf8'), before)
-  const terminal = { cwd: p.work, env: { ...env, ...fake, ORCA_AGENT_SESSION_ID: '' } }
-  const mistyped = confirmInTerminal({ ...request, revision: request.revision + 1 }, [ndevBin, 'flow', 'skip', 'Plan agreed on the call'], terminal)
-  assert.equal(mistyped.status, 1, mistyped.stdout)
-  assert.match(mistyped.stdout, /Confirmation did not match skip for #7/)
-  assert.equal(readFileSync(p.file, 'utf8'), before)
-  const human = confirmInTerminal(request, [ndevBin, 'flow', 'skip', 'Plan agreed on the call'], terminal)
-  assert.equal(human.status, 0, human.stdout)
+  answer(cli(p, ['skip', 'Plan agreed on the call'], worker))
   const wf = recordOf(p)
   assert.equal(wf.state, 'developing')
   assert.equal(wf.owner.session, 'orca-worker')
   assert.equal(answer(cli(p, ['status'], worker)).workflow.state, 'developing')
 })
 
-test('goto refuses an unknown target before asking, and logs a human override on the PR', () => {
+test('goto refuses an unknown target, and logs the move and its reason on the PR', () => {
   const p = project()
   const fake = services(p)
   const before = readFileSync(p.file, 'utf8')
   assert.match(refusal(cli(p, ['goto', 'nowhere'], fake), 2).message, /goto does not move to "nowhere"/)
   assert.equal(readFileSync(p.file, 'utf8'), before)
-  const human = confirmed(p.work, fake, ['flow', 'goto', 'planning', 'Replan the parser'])
-  assert.equal(human.status, 0, human.stdout)
+  answer(cli(p, ['goto', 'planning', 'Replan the parser'], fake))
   assert.equal(recordOf(p).state, 'planning')
   const [posted] = logged(fake.GH_LOG, 'comment')
   assert.match(posted, /^comment 9 /)
@@ -1496,7 +1485,7 @@ test('finished-hacking moves the approved hack to hardening and keeps its commit
   assert.equal(logged(fake.GH_LOG, 'pr-new').length, 0)
 })
 
-test('finished-smoke posts the report for HEAD, and hack mode refuses an agent skip', () => {
+test('finished-smoke posts the report for HEAD, and hack mode refuses a skipped report and names the skip of the phase', () => {
   const p = project()
   const fake = services(p)
   setRecord(p, { state: 'smoke' })
@@ -1512,7 +1501,7 @@ test('finished-smoke posts the report for HEAD, and hack mode refuses an agent s
   const hackFake = services(hack)
   setRecord(hack, { state: 'smoke', mode: 'hack', steering: 'interactive' })
   const before = readFileSync(hack.file, 'utf8')
-  assert.match(refusal(cli(hack, ['finished-smoke', '--skipped', 'No preview'], hackFake), 2).message, /only a human can skip it/)
+  assert.match(refusal(cli(hack, ['finished-smoke', '--skipped', 'No preview'], hackFake), 2).message, /ndev flow skip <reason>/)
   assert.equal(readFileSync(hack.file, 'utf8'), before)
   assert.equal(logged(hackFake.GH_LOG, 'comment').length, 0)
 })

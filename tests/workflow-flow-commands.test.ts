@@ -76,7 +76,7 @@ test('/flow skip refuses when blocked and names unblock', async ($, on) => {
   const w = engine(on)
   await start($, w)
   await tool($, 'blocked', { message: 'help' })
-  expect(await command($, 'skip')).toContain('/flow unblock')
+  expect(await command($, 'skip')).toContain('/unblock <message>')
   expect(w.state()?.state).toBe('blocked')
 })
 

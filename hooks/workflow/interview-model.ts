@@ -231,7 +231,7 @@ export const answeredRounds = (file: InterviewFile) => file.rounds.filter(r => r
 // A heavy issue may leave with no answers only when followUp started its worker: the parent owns the choice.
 export function exitProblem(file: InterviewFile, facts: { mode: Mode; steering: string }): string | undefined {
   if (facts.mode !== 'heavy' || facts.steering === 'auto' || answeredRounds(file) || file.startedByFollowUp) return undefined
-  return 'A heavy issue needs an interview, and this one has no answers. Ask with interview(interviewJson). Only a human can skip it, with /flow skip <reason>.'
+  return 'A heavy issue needs an interview, and this one has no answers. Ask with interview(interviewJson). If the human cannot answer, or the issue already settles each decision, call skip with the reason.'
 }
 
 export function commentBody(file: InterviewFile): string {

@@ -87,7 +87,7 @@ test('closing the pane keeps only what the human touched, and names the rest', (
 
 test('only a heavy issue with no answers and no parent cannot leave', () => {
   const heavy = { mode: 'heavy', steering: 'interactive' } as const
-  expect(exitProblem(emptyFile(7), heavy)).toContain('/flow skip')
+  expect(exitProblem(emptyFile(7), heavy)).toContain('call skip with the reason')
   expect(exitProblem(emptyFile(7), { ...heavy, mode: 'light' })).toBeUndefined()
   expect(exitProblem(emptyFile(7), { ...heavy, steering: 'auto' })).toBeUndefined()
   expect(exitProblem({ ...emptyFile(7), startedByFollowUp: { of: 3, at: 1 } }, heavy)).toBeUndefined()

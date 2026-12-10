@@ -40,7 +40,8 @@ Use the entrypoint's stage table for the normal sequence. These commands handle 
 | `ndev flow authorise-review --head <full HEAD commit id> --reason "<why>"` | After the third review round, review one fixed commit again. It needs a clean worktree, Orca and the ownership of the workflow. Run it yourself. Read any warning in its output. |
 | `ndev flow blocked --message "<blocker>"` / `unblock` | Record a blocker and resume when it is resolved. |
 | `ndev flow mode` / `steering` | Inspect or intentionally change this workflow's mode or steering. |
-| `ndev flow skip`, `goto`, `off`, `on` | Apply an authorized workflow-control decision. They are not routine failure recovery. |
+| `ndev flow skip <reason>` / `goto <state> <reason>` | Move the workflow yourself when a step does not fit the work: leave the phase, or go to any state. The PR records the reason. The workflow is a guide, so never wait for a human to move it. |
+| `ndev flow off`, `on` | Turn the workflow off or on for this issue. `on` needs a human. |
 
 `interview --finish` ends an active interview. `finished-interview` runs a base check in developing, planning, or hardening. It does not end an active interview.
 

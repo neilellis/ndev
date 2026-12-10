@@ -258,7 +258,7 @@ export function recordRows(wf: Workflow, place: RecordPlace): Row[] {
     ...(wf.off ? [line('off', ...text('reason', wf.off.reason), dim(wf.off.at && now ? `  ${ago(now, wf.off.at)}` : ''))] : []),
     ...(wf.doneMessage ? [line('doneMessage', ...text('doneMessage', wf.doneMessage))] : []),
     ...(wf.orca ? [line('orca', { text: shownFull('orca', `${wf.orca.name ?? `#${wf.orca.issue}`} · ${wf.orca.status} · ${wf.orca.comment}${wf.orca.attention ? ' · needs attention' : ''}`) })] : []),
-    ...evidence.map(([kind, proof]) => line(`${kind} proof`, shaSeg(repo, proof.sha), { text: '  ' }, ...text(kind, proof.text), ...(proof.byHuman ? [dim('  by the human')] : []))),
+    ...evidence.map(([kind, proof]) => line(`${kind} proof`, shaSeg(repo, proof.sha), { text: '  ' }, ...text(kind, proof.text))),
     ...(wf.doneWaitsFor ? [line('doneWaitsFor', shaSeg(repo, wf.doneWaitsFor))] : []),
     ...(wf.attempts !== undefined ? [line('attempts', { text: String(wf.attempts) })] : []),
     ...(wf.nudges ? [line('nudges', { text: shownFull('nudges', `${wf.nudges.count}${wf.nudges.fingerprint ? ` · ${wf.nudges.fingerprint}` : ''}`) })] : []),
