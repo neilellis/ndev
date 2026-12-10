@@ -396,6 +396,30 @@ function verifyRetry(root, state, group, previousDispatch = group.dispatchId) {
   }
 }
 
+const terminalCap = 256
+function terminalCapNote(root, state, message) {
+  if (!/terminal/i.test(message)) return
+  const host = state.remote?.id || state.host
+  let census
+  try { census = orca(root, host, ['terminal', 'list']) } catch (error) { return { text: ` Orca terminal usage could not be read: ${error.message}` } }
+  const used = census.totalCount
+  if (!Number.isInteger(used) || used < terminalCap) return
+  return {
+    text: ` Orca has ${used} of ${terminalCap} terminals in use, so the worker's setup terminal could not start.`,
+    repair: 'List the finished workers with orca orchestration worker-list --terminal-state reclaimable --json, release each with orca orchestration worker-release --dispatch <id>, then run ndev triage launch.',
+  }
+}
+function releaseTerminal(root, state, group) {
+  try {
+    orca(root, group.workerHost || state.remote?.id || state.host, ['orchestration', 'worker-release', '--dispatch', group.dispatchId], state.coordinatorTerminal)
+    group.terminalReleased = true
+    delete group.releaseError
+  } catch (error) {
+    group.releaseError = error.message
+    note(state, `Worker ${group.dispatchId} on #${group.lead} kept its terminal open: ${error.message}`)
+  }
+}
+
 function admission(state) {
   if (state.remote || state.host !== 'local' || platform() === 'win32') return { capacity: 1 }
   const load = loadavg()[0]
@@ -532,9 +556,12 @@ function launch(root, state, retry = false, panelLaunch = false) {
         g.worktree = worktree
         g.workerHost = state.remote?.id || state.host
       }
-      note(state, `Group #${g.lead}: ${error.message}`)
+      const cap = terminalCapNote(root, state, error.message)
+      if (cap) g.error += cap.text
+      note(state, `Group #${g.lead}: ${g.error}`)
       save(root, state)
-      throw failure(`Run ${state.runId} stopped launching at #${g.lead}: ${error.message}`, { runId: state.runId, group: g, receipt })
+      const stopped = new CliError(1, `Run ${state.runId} stopped launching at #${g.lead}: ${g.error}`, { details: { runId: state.runId, group: g, receipt }, repair: cap?.repair || 'ndev triage status' })
+      throw stopped
     }
   }
   if (state.groups.every(g => ['done', 'failed', 'blocked'].includes(g.status))) state.phase = 'done'
@@ -596,6 +623,7 @@ function refresh(root, state) {
       }
     }
     if (before !== g.status) { g.lastActivity = Date.now(); note(state, `#${g.lead} is ${g.status}.`) }
+    if (g.status === 'done' && !g.terminalReleased) releaseTerminal(root, state, g)
     if (g.status === 'running' && !g.stalled && (receipt.projection?.liveness?.verdict === 'exited' || Date.now() - g.lastActivity >= 30 * 60_000)) {
       g.stalled = true
       note(state, `Worker ${g.dispatchId} on #${g.lead} needs attention. Inspect its task and last output.`)

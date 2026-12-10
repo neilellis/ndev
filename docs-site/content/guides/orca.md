@@ -71,6 +71,7 @@ Triage enforces the [Orca worker safety rules](/architecture/orca-worker-safety/
 - Starts **one worker at a time** by default.
 - On local macOS and Linux hosts, holds new starts when the 1-minute load average exceeds the CPU core count.
 - Before retrying a Task, reads every page of `orca orchestration worker-list` and requires positive proof of `exited` liveness and `released` terminal state.
+- Releases the terminal of each finished worker with `orca orchestration worker-release`, and names Orca's 256-terminal cap when a worker start fails because it is reached.
 
 ## Automated PR repair (`ndev fix-prs`)
 
