@@ -14,7 +14,8 @@ decided_by: ""
 verification: unassigned
 issues:
   - 361
-prs: []
+prs:
+  - 370
 ---
 
 ## Statement
@@ -36,6 +37,7 @@ Text that is typed into a terminal before the agent starts goes to the shell, wh
 - File: scripts/ndev/walk-doc.mjs
 - File: tests/ndev-walk-doc.test.mjs
 - Issue: https://github.com/neilellis/ndev/issues/361
+- PR: https://github.com/neilellis/ndev/pull/370
 
 ## Notes
 
