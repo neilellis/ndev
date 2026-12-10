@@ -14,7 +14,8 @@ decided_by: ""
 verification: unassigned
 issues:
   - 334
-prs: []
+prs:
+  - 362
 ---
 
 ## Statement
@@ -36,6 +37,7 @@ The `issues` and `prs` fields are computed from the Trace. A line that the compu
 - File: scripts/requirements/requirements.mjs
 - File: scripts/requirements/tests/requirements.test.mjs
 - Issue: https://github.com/neilellis/ndev/issues/334
+- PR: https://github.com/neilellis/ndev/pull/362
 
 ## Notes
 
