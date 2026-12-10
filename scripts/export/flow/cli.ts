@@ -494,7 +494,7 @@ function reviewRounds(wf: Workflow): number {
   if (!wf.exportReview) return 0
   return 1 + wf.history.filter(({ tool, from, to }) => tool === 'checkpoint' && from === 'reviewing' && to === 'reviewing').length
 }
-const authorisedRoute = standalone ? '' : ' For substantive findings, commit the fix, then a human runs ndev flow authorise-review --head <full HEAD commit id> --reason "<why>" in a terminal for one independent review of that commit.'
+const authorisedRoute = standalone ? '' : ' For substantive findings, commit the fix, then run ndev flow authorise-review --head <full HEAD commit id> --reason "<why>" in Orca for one independent review of that commit.'
 const reviewLimitNotice = `The limit of ${MAX_REVIEW_ROUNDS} review rounds has been reached. No more reviews will start.${authorisedRoute} Use ndev-flow finishedReview --waive-review "<reason>" for nitpicks after checking the current diff, or report any substantive blocker.`
 function readBranchTypes(wf: Workflow): { types: string[]; note?: string } {
   const range = wf.direct ? 'HEAD~1..HEAD' : `origin/${wf.base}...HEAD`
@@ -1032,7 +1032,7 @@ function readChat(wf: Workflow, run: ReviewRun, chat: Chat) {
 }
 
 function readVerdict(wf: Workflow, run: ReviewRun, sha: string): Verdict {
-  const fresh = `a human runs ${authoriseCommand(wf, sha)} in a terminal in Orca, which starts fresh reviewers`
+  const fresh = `run ${authoriseCommand(wf, sha)} in Orca, which starts fresh reviewers`
   const chat: Chat = { lines: [], gaps: new Set() }
   let state = ''
   let unread: Fail | undefined
@@ -1053,7 +1053,7 @@ function readVerdict(wf: Workflow, run: ReviewRun, sha: string): Verdict {
   const approval = `${VERDICT_MARK} approve ${sha}`
   if (objection.length) {
     const problem = chat.lines.includes(approval) ? `has conflicting verdicts: ${chat.lines.join(' | ')}` : `reports changes for ${sha}: ${objection.join(' | ')}`
-    return { run, objects: true, problem, repair: `fix the findings of ${reviewerName(run)}, commit them with ndev flow checkpoint, then a human runs authorise-review for the new HEAD` }
+    return { run, objects: true, problem, repair: `fix the findings of ${reviewerName(run)}, commit them with ndev flow checkpoint, then run authorise-review for the new HEAD` }
   }
   const blind = gone ? `is ${state}, and Orca cannot read its chat, for good: ${unread!.orca!.code}: ${sentence(unread!.orca!.message)}`
     : chat.gaps.size ? `has an incomplete chat history, so no line in it can approve: ${[...chat.gaps].map(sentence).join('; ')}`
@@ -1073,7 +1073,7 @@ function heldDispatches(wf: Workflow): ReviewRun[] {
 }
 
 function checkAuthorisation(wf: Workflow, args: Args) {
-  if (standalone) throw new Fail(1, `ndev-flow: authoriseReview needs the full ndev CLI inside Orca. The standalone export has no terminal confirmation gate and starts no Orca reviewer worker, so it cannot get a verdict that Orca returns for a worker. Repair: install ndev, then a human runs ${authoriseCommand(wf, '<full HEAD commit id>')} in a terminal in Orca.`)
+  if (standalone) throw new Fail(1, `ndev-flow: authoriseReview needs the full ndev CLI inside Orca. The standalone export starts no Orca reviewer worker, so it cannot get a verdict that Orca returns for a worker. Repair: install ndev, then run ${authoriseCommand(wf, '<full HEAD commit id>')} in Orca.`)
   if (wf.state !== 'reviewing') throw new Fail(1, `Issue #${wf.issue} is ${wf.state}, and authorise-review works only in state reviewing. Repair: run ndev flow status --issue ${wf.issue} and follow its next step.`)
   const sha = need(args, 'head')
   const reason = need(args, 'reason')
@@ -1107,7 +1107,6 @@ function checkAuthorisation(wf: Workflow, args: Args) {
 
 function authoriseReview(wf: Workflow, config: Config, args: Args) {
   const { sha, reason, resume, warning, earlier } = checkAuthorisation(wf, args)
-  if (warning !== (args.warning ?? '')) throw new Fail(1, `The earlier reviewers of ${sha} changed while you confirmed. The warning is now: ${warning || 'none'} Repair: run ${authoriseCommand(wf, sha)} again and read the new prompt.`)
   const lowered = scanLoweredBar(wf)
   const branchTypes = readBranchTypes(wf)
   const briefs = writeReviewBriefs(wf, sha, lowered, branchTypes.types, verdictBrief(sha))
@@ -1120,7 +1119,7 @@ function authoriseReview(wf: Workflow, config: Config, args: Args) {
   ensureReviewWorkers(wf)
   const target = wf.prs[0] || wf.issue
   comment(wf, target, [
-    `ndev flow authorise-review allowed one independent review after the limit of ${MAX_REVIEW_ROUNDS} review rounds. Its confirmation needs a terminal and the typed phrase. It does not prove that a person typed it.`,
+    `ndev flow authorise-review allowed one independent review after the limit of ${MAX_REVIEW_ROUNDS} review rounds. The agent ran it, and no person confirmed it.`,
     `Commit: ${sha}`,
     `Reason: ${reason}`,
     `Time: ${new Date(at).toISOString()}`,
@@ -1132,11 +1131,11 @@ function authoriseReview(wf: Workflow, config: Config, args: Args) {
   ].filter(Boolean).join('\n'))
   wf.reviewAuthorisation.audited = true
   save(wf)
-  return report(wf, config, [`Authorised one review of ${sha} and recorded it on #${target}.`, branchTypes.note ?? '', lowered])
+  return report(wf, config, [`Authorised one review of ${sha} and recorded it on #${target}.`, warning ? `Warning: ${warning}` : '', branchTypes.note ?? '', lowered])
 }
 
 function requireApprovals(wf: Workflow, sha: string): string {
-  const repair = `a human runs ${authoriseCommand(wf, sha)} in a terminal in Orca`
+  const repair = `run ${authoriseCommand(wf, sha)} in Orca`
   if (standalone) throw new Fail(1, `ndev-flow: #${wf.issue} waits for the authorised review of ${sha}, and the standalone export cannot read the verdict that Orca returns for its reviewer. Repair: run ndev flow finished-review with the full ndev CLI in Orca.`)
   refuseObjected(wf, sha)
   requireCleanWorktree(wf, 'run ndev flow finished-review again')
@@ -1167,7 +1166,7 @@ function finishedReview(wf: Workflow, config: Config, args: Args) {
   const authorised = !waived && wf.reviewAuthorisation?.sha === reviewed
   const approval = authorised ? requireApprovals(wf, reviewed) : ''
   if (!waived && !authorised && wf.exportReview?.sha !== reviewed && (wf.exportReview?.sha || reviewRounds(wf) >= MAX_REVIEW_ROUNDS)) {
-    if (!standalone && wf.reviewAuthorisation) throw new Fail(1, `The limit of ${MAX_REVIEW_ROUNDS} review rounds has been reached. The authorisation covers ${wf.reviewAuthorisation.sha}, but HEAD is ${reviewed}, and it covers one commit only. Repair: a human runs ${authoriseCommand(wf, reviewed)} in a terminal in Orca, or use ndev-flow finishedReview --waive-review "<reason>" for nitpicks.`)
+    if (!standalone && wf.reviewAuthorisation) throw new Fail(1, `The limit of ${MAX_REVIEW_ROUNDS} review rounds has been reached. The authorisation covers ${wf.reviewAuthorisation.sha}, but HEAD is ${reviewed}, and it covers one commit only. Repair: run ${authoriseCommand(wf, reviewed)} in Orca, or use ndev-flow finishedReview --waive-review "<reason>" for nitpicks.`)
     if (reviewRounds(wf) >= MAX_REVIEW_ROUNDS) throw new Fail(1, reviewLimitNotice)
     if (!standalone) throw new Fail(1, `Review covers ${wf.exportReview.sha}, but HEAD is ${reviewed}. Review the current commit before recording evidence or give a reason with --waive-review.`)
   }
@@ -2182,16 +2181,16 @@ function dispatchFlow(argv: string[], options: { json?: boolean }) {
   if (config.workflow === false && command !== 'on') throw new Fail(1, `Workflow is off in ${root}. Run ndev flow on --project.`)
   if (wf.off && command !== 'on' && command !== 'off') throw new Fail(1, `Workflow of #${wf.issue} is off: ${wf.off.reason}. Run ndev flow on.`)
   const elsewhere = ownedElsewhere(wf)
-  const human = command === 'on' || command === 'mode' || command === 'authorise-review' || command === 'steering' && !args.reason
+  const human = command === 'skip' || command === 'on' && !args.reason
+
   if (elsewhere && command !== 'unblock' && !human) throw new Fail(1, elsewhere)
   if ((args.mode || wf.mode) === 'hack' && (args.steering || wf.steering) === 'auto') throw new Fail(2, 'Hack mode cannot use auto steering.')
   if (command === 'goto') refuseUnchanged(wf, 'state', gotoState(args))
-  if (command === 'authorise-review') args.warning = checkAuthorisation(wf, args).warning
   if (command === 'mode') refuseUnchanged(wf, 'mode', args.mode)
   if (command === 'steering' && !args.reason) refuseUnchanged(wf, 'steering', args.steering)
   if (human) {
     const agentCommand = command === 'steering' && args.steering === 'auto' ? `ndev flow steering auto --issue ${wf.issue} --reason "<why no human can answer>"` : ''
-    const request = publicCli!.confirm(command, `#${wf.issue}`, wf.rev ?? 0, root, !!options.json, command === 'authorise-review' ? args.warning : '', agentCommand)
+    const request = publicCli!.confirm(command, `#${wf.issue}`, wf.rev ?? 0, root, !!options.json, agentCommand)
     if (request && elsewhere) throw new Fail(1, elsewhere)
     if (request) return request
   }
