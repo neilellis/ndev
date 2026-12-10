@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
@@ -34,7 +35,7 @@ async function fixture(t) {
     stopServer: async server => { effects.push({ kind: 'stopServer', server }) },
     orca: async args => {
       effects.push({ kind: args.slice(0, 2).join(' '), args })
-      if (args[0] === 'agent') return { launch: { outcome: { kind: 'terminal', handle: `term_reader${++launches}` } } }
+      if (args[0] === 'agent') return { launch: { outcome: { kind: 'terminal', handle: `term_reader${++launches}` }, prompt: { outcome: 'handed-to-terminal' } } }
       if (args[0] === 'terminal' && args[1] === 'send') return { accepted: true }
       return {}
     },
@@ -551,17 +552,19 @@ test('session end still releases the session when the walk step fails, then repo
 
 const sentTo = (walk, terminal) => walk.effects.filter(effect => effect.kind === 'terminal send' && effect.args[3] === terminal).map(effect => effect.args[5])
 
+const briefs = walk => walk.effects.filter(effect => effect.kind === 'agent launch').map(({ args }) => args[args.indexOf('--prompt') + 1])
+
 test('start gives the reader the named persona and the re-record instruction only when asked', async t => {
   const walk = await fixture(t)
   const { run } = await walk.run('start', 'docs/intro.md', '--persona', 'an SRE on a Linux laptop', '--re-record')
   assert.equal(run.persona, 'an SRE on a Linux laptop')
   assert.equal(run.reRecord, true)
-  const [prompt] = sentTo(walk, 'term_reader1')
+  const [prompt] = briefs(walk)
   assert.match(prompt, /Persona: an SRE on a Linux laptop/)
   assert.match(prompt, /Record every existing recording again/)
   const plain = await fixture(t)
   await plain.run('start', 'docs/intro.md')
-  assert.doesNotMatch(sentTo(plain, 'term_reader1')[0], /Record every existing recording again/)
+  assert.doesNotMatch(briefs(plain)[0], /Record every existing recording again/)
 })
 
 test('enhance saves a suggestion for the owner and the reader keeps walking', async t => {
@@ -622,7 +625,7 @@ test('tip saves advice for later readers and delivers it to the current reader',
   assert.match(sentTo(walk, 'term_reader1').at(-1), /Tip for the Walk reader: The dev server needs a minute on first start\./)
   await assert.rejects(walk.run('tip', 'The dev server needs a minute on first start.'), /already in/)
   await walk.run('restart', 'Start again')
-  assert.match(sentTo(walk, 'term_reader2')[0], /The dev server needs a minute on first start\./)
+  assert.match(briefs(walk)[1], /The dev server needs a minute on first start\./)
 })
 
 test('stop closes the reader and the server and keeps the report and the evidence', async t => {
@@ -689,4 +692,137 @@ test('the Walk reader launches only for a Walk run and its tools stay bound to t
   walk.role('reader1')
   await assert.rejects(runWalkDoc(['report', '--file', finding], { ...walk.options, cwd: attempt }), /already finished/)
   assert.equal(launches(), 1)
+})
+
+test('a new reader gets its brief with the launch, never typed into its terminal', async t => {
+  const walk = await fixture(t)
+  await walk.run('start', 'docs/intro.md')
+  await walk.run('restart', 'Read it again')
+  assert.equal(briefs(walk).length, 2)
+  for (const [index, brief] of briefs(walk).entries()) {
+    assert.match(brief, new RegExp(`You are the Walk reader[\\s\\S]*Attempt ${index + 1}\\.`))
+  }
+  assert.deepEqual(walk.effects.filter(effect => effect.kind === 'terminal send'), [])
+})
+
+test('restart replaces a delivery that has no receipt, and keeps one that can be replayed', async t => {
+  const walk = await fixture(t)
+  await walk.run('start', 'docs/intro.md')
+  const bridge = walk.options.orca
+  let receipt = {}
+  walk.options.orca = async args => args[0] === 'terminal' && args[1] === 'send' ? receipt : bridge(args)
+  await assert.rejects(walk.run('ask', 'What page opened?'), /no acceptance/)
+  await assert.rejects(walk.run('ask', 'Which heading?'), error => /unresolved delivery/.test(error.message) && /walk-doc restart/.test(error.repair))
+  const restarted = await walk.run('restart', 'Read it again')
+  assert.equal(restarted.run.agentId, 'term_reader2')
+  assert.equal(restarted.run.delivery, null)
+  receipt = { requestId: 'ask-1' }
+  await assert.rejects(walk.run('ask', 'What page opened?'), /no acceptance/)
+  await assert.rejects(walk.run('restart', 'Once more'), /unresolved delivery/)
+})
+
+test('a launch that did not hand over the brief fails, and restart replaces that reader', async t => {
+  const walk = await fixture(t)
+  const bridge = walk.options.orca
+  walk.options.orca = async args => args[0] === 'agent'
+    ? { launch: { outcome: { kind: 'terminal', handle: 'term_deaf' }, prompt: { outcome: 'not-delivered' } } }
+    : bridge(args)
+  await assert.rejects(walk.run('start', 'docs/intro.md'), error => /term_deaf.*not-delivered/.test(error.message) && /walk-doc restart/.test(error.repair))
+  assert.equal((await walk.run('status')).run.agentId, 'term_deaf')
+  walk.options.orca = bridge
+  assert.equal((await walk.run('restart', 'Read it again')).run.agentId, 'term_reader1')
+  assert.ok(walk.effects.some(entry => entry.kind === 'terminal close' && entry.args[3] === 'term_deaf'))
+})
+
+test('a reader that works before ndev records its launch gets the reader fence, not a refusal', async t => {
+  const { walkPreTool } = await import('../scripts/ndev/walk-doc.mjs')
+  const walk = await fixture(t)
+  const bridge = walk.options.orca
+  const answers = {}
+  walk.options.orca = async args => {
+    if (args[0] !== 'agent') return bridge(args)
+    const runId = (await walk.run('status')).run.runId
+    const attempt = join(walk.options.env.HOME, '.walk-doc', runId, 'attempt-1')
+    const guard = file_path => walkPreTool(attempt, { session: 'session_reader1', terminal: 'term_reader1', tool: 'Read', input: { file_path } }, walk.options)
+    answers.own = await guard(join(attempt, 'media', 'example.jpg'))
+    answers.source = await guard(join(walk.options.cwd, 'docs', 'intro.md'))
+    return bridge(args)
+  }
+  await walk.run('start', 'docs/intro.md')
+  assert.equal(answers.own, null)
+  assert.match(answers.source, /docs source|worktree/i)
+  assert.doesNotMatch(answers.source, /earlier attempt/)
+})
+
+test('start replays a pending brief that the previous release left under its start key', async t => {
+  const walk = await fixture(t)
+  const { run } = await walk.run('start', 'docs/intro.md')
+  const state = join(walk.options.env.XDG_STATE_HOME, 'ndev', 'walk-doc')
+  const record = join(state, (await readdir(state)).find(name => /^[a-f0-9]{64}\.json$/.test(name)))
+  const saved = JSON.parse(await readFile(record, 'utf8'))
+  saved.delivery = { key: createHash('sha256').update(JSON.stringify(['start', run.runId])).digest('hex'), recipient: 'term_reader1', message: 'Old brief', requestId: 'brief-1' }
+  await writeFile(record, JSON.stringify(saved))
+  const replayed = await walk.run('start', 'docs/intro.md')
+  assert.equal(replayed.run.delivery, null)
+  assert.deepEqual(walk.effects.at(-1).args.slice(-2), ['--retry-request', 'brief-1'])
+})
+
+async function serving(t, script) {
+  const walk = await fixture(t)
+  delete walk.options.server
+  delete walk.options.stopServer
+  const cwd = walk.options.cwd
+  const pidFile = join(cwd, 'server.pid')
+  await writeFile(join(cwd, 'server.mjs'), [
+    `import { writeFileSync } from 'node:fs'`,
+    `import { createServer } from 'node:http'`,
+    `const [port, status, stubborn] = process.argv.slice(2)`,
+    `if (stubborn) process.on('SIGTERM', () => {})`,
+    `createServer((request, response) => response.writeHead(Number(status)).end()).listen(Number(port), () => writeFileSync('server.pid', String(process.pid)))`,
+  ].join('\n'))
+  await writeFile(join(cwd, '.walk-doc.json'), JSON.stringify({
+    devCommand: ['bash', '-c', script, '{port}'], contentRoot: 'docs', deny: ['src'], finish: [], media: 'Link evidence.', issues: '',
+  }))
+  const pid = async () => Number(await readFile(pidFile, 'utf8'))
+  const alive = async () => spawnSync('ps', ['-o', 'pid=', '-p', String(await pid())]).status === 0
+  const gone = async () => {
+    for (let check = 0; check < 50 && await alive(); check += 1) await new Promise(resolve => setTimeout(resolve, 100))
+    return !await alive()
+  }
+  t.after(() => { spawnSync('pkill', ['-KILL', '-f', join(cwd, 'server.mjs')]) })
+  return { ...walk, alive, gone }
+}
+
+const REPLACES_ITSELF = 'sleep 1; exec node "$PWD/server.mjs" "$0" 200'
+
+test('a dev command that replaces its shell is still the walk server, and stop ends it', async t => {
+  const walk = await serving(t, REPLACES_ITSELF)
+  const started = await walk.run('start', 'docs/intro.md')
+  assert.equal(started.run.phase, 'walking')
+  assert.equal(await walk.alive(), true)
+  await walk.run('stop')
+  assert.equal(await walk.gone(), true)
+})
+
+test('a failed start says so when its server group outlives SIGTERM', async t => {
+  const walk = await serving(t, 'node "$PWD/server.mjs" "$0" 503 stubborn & while [ ! -f server.pid ]; do sleep 0.1; done; exit 1')
+  await assert.rejects(walk.run('start', 'docs/intro.md'), /did not serve[\s\S]*Process group \d+ is still running/)
+})
+
+test('stop ends the server of a run that recorded its command line with the start time', async t => {
+  const walk = await serving(t, REPLACES_ITSELF)
+  await walk.run('start', 'docs/intro.md')
+  const state = join(walk.options.env.XDG_STATE_HOME, 'ndev', 'walk-doc')
+  const record = join(state, (await readdir(state)).find(name => /^[a-f0-9]{64}\.json$/.test(name)))
+  const saved = JSON.parse(await readFile(record, 'utf8'))
+  saved.server.identity += '     bash -c an earlier command'
+  await writeFile(record, JSON.stringify(saved))
+  await walk.run('stop')
+  assert.equal(await walk.gone(), true)
+})
+
+test('a dev server that never becomes ready leaves no process behind when its shell exits', async t => {
+  const walk = await serving(t, 'node "$PWD/server.mjs" "$0" 503 & while [ ! -f server.pid ]; do sleep 0.1; done; exit 1')
+  await assert.rejects(walk.run('start', 'docs/intro.md'), /did not serve/)
+  assert.equal(await walk.gone(), true)
 })
