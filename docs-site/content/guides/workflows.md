@@ -121,7 +121,19 @@ ndev flow off --pr <old-pr>
 ndev flow start <new-issue> --short-name <slug>
 ```
 
-Disabling preserves the historical record and local files.
+Disabling preserves the historical record and local files. The record says who disabled it: `human` when the command ran in a terminal, `agent` when it did not.
+
+## A PR merged before your last commits
+
+If a human merges the PR before you push your last commits, `ndev flow checkpoint` refuses and names the way on. Keep the commits, branch from them, push the branch, open a PR that closes the issue, then bind it:
+
+```sh
+git switch -c <follow-up-branch>
+git push -u origin <follow-up-branch>
+ndev flow repair --issue <issue> --pr <new-pr>
+```
+
+For a shared PR, run `ndev flow off --pr <old-pr>` before `repair`. Do not turn the flow off and push with plain git.
 
 ## Human overrides
 

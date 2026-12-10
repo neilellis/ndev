@@ -753,7 +753,7 @@ const addTypes = (wf: Workflow, types: readonly ChangeType[]) => {
 }
 
 const OFF_PROJECT = (path: string) => `Refused: the workflow is off for this project (${path} sets "workflow": false). Do the work without these tools, or ask the human to run /flow on project.`
-const OFF_HERE = (wf: Workflow) => `Refused: the human turned this workflow off (${wf.off?.reason}). Do the work without these tools, or ask the human to run /flow on.`
+const OFF_HERE = (wf: Workflow) => `Refused: ${wf.off?.by === 'agent' ? 'an agent' : 'the human'} turned this workflow off (${wf.off?.reason}). Do the work without these tools, or ask the human to run /flow on.`
 const OFF_SESSION = 'Refused: the human turned the workflow off for this session. Nothing changed. Do the work without these tools, or ask the human to type /flow on.'
 // While the workflow is off for the session, these still work: they record a fact and do not move a state.
 const KEEP_STATE_TOOLS = ['addMigration', 'finishedInterview']
