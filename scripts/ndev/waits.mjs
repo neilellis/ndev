@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { setTimeout as pause } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import { STATES } from '../../hooks/workflow/machine.ts'
-import { settleBranch, settleChecks } from './checks.mjs'
+import { earlierCheckNames, settleBranch, settleChecks } from './checks.mjs'
 import { argsFor, checked, CliError, gitWorkspace, readObject, worktreeScript } from './common.mjs'
 import { readProject } from './project.mjs'
 
@@ -256,7 +256,27 @@ function makeCheck(kind, positional, shell, repair, context) {
   const repoArgs = context.repo ? ['-R', context.repo] : []
   if (kind === 'checks') {
     const number = identifier(name, 'target PR', repair)
-    return async settings => settleChecks(number, await readPr(number, repoArgs, 'headRefOid,statusCheckRollup', settings))
+    const earlier = new Map()
+    const apiPath = tail => `repos/${context.repo ?? '{owner}/{repo}'}/commits/${tail}`
+    const earlierNames = async (head, settings) => {
+      if (earlier.has(head)) return earlier.get(head)
+      let sha = head
+      let names = []
+      for (let step = 0; step < 3 && !names.length; step += 1) {
+        const commit = await remoteJson('gh', ['api', apiPath(sha)], settings)
+        if (typeof commit?.parents?.[0]?.sha !== 'string') break
+        sha = commit.parents[0].sha
+        names = earlierCheckNames(sha, await remoteJson('gh', ['api', `${apiPath(sha)}/check-runs?per_page=100`], settings))
+      }
+      earlier.set(head, names)
+      return names
+    }
+    return async settings => {
+      const pr = await readPr(number, repoArgs, 'headRefOid,statusCheckRollup,mergeable', settings)
+      const first = settleChecks(number, pr)
+      if (!first.satisfied) return first
+      return settleChecks(number, pr, await earlierNames(pr.headRefOid, settings))
+    }
   }
   if (kind === 'branch-ci') {
     const head = async settings => {

@@ -106,7 +106,7 @@ These commands go through the internal GitHub layer. It runs the `gh` command fi
 | `ndev wait url <url>` | The URL satisfies the wait's availability check. It does not prove the page works. |
 | `ndev wait command -- <executable> <args>` | A predicate command exits successfully. Keep arguments after `--` as data. Its timeout can be up to 21600 seconds. |
 | `ndev wait pr <target-pr> merged` | The target PR reaches the requested GitHub state. |
-| `ndev wait checks <pr>` | Every check on the PR's current head has finished. Only the newest run of each check counts. It exits 1 with each failed check and its log URL, and moves no workflow state. The default timeout is 3600 seconds, at most 21600. |
+| `ndev wait checks <pr>` | Every check on the PR's current head has finished. Only the newest run of each check counts. Skipped checks alone never pass, and the checks that ran on the PR's earlier commit must start on the head. It exits 1 with each failed check and its log URL, or with the conflict when the PR conflicts with its base and no workflow started, and moves no workflow state. The default timeout is 3600 seconds, at most 21600. |
 | `ndev wait branch-ci <branch>` | The newest head commit of the branch, such as `main`, has settled CI. It follows a new head when a merge cancels the runs of the old one, and counts only the newest run of each workflow. It returns each workflow's conclusion and URL, exits 1 with each failed workflow and its log URL, and moves no workflow state. The default timeout is 3600 seconds, at most 21600. |
 | `ndev wait issue closed <target-issue>` | The target issue reaches the requested state. Multiple targets are supported. |
 | `ndev wait state <target-issue> <state>` | Another issue's workflow reaches the named state. |

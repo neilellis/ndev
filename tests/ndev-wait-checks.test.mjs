@@ -12,15 +12,29 @@ const run = (name, status, conclusion, startedAt, extra = {}) => ({
   __typename: 'CheckRun', name, workflowName: 'CI', status, conclusion, startedAt, detailsUrl: `https://github.com/o/r/actions/runs/${startedAt.slice(11, 19).replaceAll(':', '')}`, ...extra,
 })
 
-function fixture(t, rollups, record = { state: 'ci' }) {
+function fixture(t, rollups, record = { state: 'ci' }, pr = {}) {
   const root = mkdtempSync(join(tmpdir(), 'ndev-wait-checks-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   assert.equal(spawnSync('git', ['init', '-q', root], { encoding: 'utf8' }).status, 0)
   const bin = join(root, 'bin')
   mkdirSync(bin)
-  rollups.forEach((rollup, index) => writeFileSync(join(root, `rollup-${index + 1}.json`), JSON.stringify({ headRefOid: HEAD, statusCheckRollup: rollup })))
+  rollups.forEach((rollup, index) => writeFileSync(join(root, `rollup-${index + 1}.json`), JSON.stringify({ headRefOid: HEAD, statusCheckRollup: rollup, ...pr })))
+  const lineage = [HEAD, ...Object.keys(pr.earlier ?? {})]
+  lineage.forEach((sha, index) => {
+    writeFileSync(join(root, `commit-${sha}.json`), JSON.stringify({ sha, parents: lineage[index + 1] ? [{ sha: lineage[index + 1] }] : [] }))
+    const names = pr.earlier?.[sha]
+    if (names) writeFileSync(join(root, `api-${sha}.json`), JSON.stringify({ total_count: names.length, check_runs: names.map(([name, conclusion]) => ({ name, status: 'completed', conclusion: conclusion.toLowerCase() })) }))
+  })
   writeFileSync(join(bin, 'gh'), `#!/bin/sh
 echo "$*" >> "${root}/gh.log"
+if [ "$1" = api ]; then
+  sha=$(echo "$2" | sed 's|.*/commits/\\([0-9a-f]*\\).*|\\1|')
+  case "$2" in
+    */check-runs*) cat "${root}/api-$sha.json" 2>/dev/null || echo '{"total_count":0,"check_runs":[]}' ;;
+    *) cat "${root}/commit-$sha.json" ;;
+  esac
+  exit 0
+fi
 n=$(cat "${root}/count" 2>/dev/null || echo 0)
 n=$((n+1))
 echo $n > "${root}/count"
@@ -35,7 +49,7 @@ cat "$file"
 }
 
 function wait(f, args) {
-  const result = spawnSync(ndev, ['wait', '--json', ...args], { cwd: f.root, encoding: 'utf8', env: { ...process.env, PATH: `${f.bin}:${process.env.PATH}` } })
+  const result = spawnSync(ndev, ['wait', '--json', ...args], { cwd: f.root, encoding: 'utf8', timeout: 20000, env: { ...process.env, PATH: `${f.bin}:${process.env.PATH}` } })
   assert.ifError(result.error)
   return { ...result, json: result.stdout ? JSON.parse(result.stdout) : undefined }
 }
@@ -95,4 +109,87 @@ test('wait checks accepts a timeout longer than the 1200 seconds that other wait
   assert.equal(wait(f, ['checks', '7', '--timeout', '7200']).status, 0)
   const capped = wait(f, ['seconds', '--timeout', '7200', '0.01'])
   assert.equal(capped.status, 2, capped.stdout || capped.stderr)
+})
+
+const skipped = (name = 'Proof') => run(name, 'COMPLETED', 'SKIPPED', '2026-11-24T10:05:00Z')
+const green = (name, at = '2026-11-24T10:05:00Z') => run(name, 'COMPLETED', 'SUCCESS', at)
+
+test('wait checks does not pass on a lone skipped check, and keeps waiting until a check really ran', t => {
+  const f = fixture(t, [[skipped()], [skipped(), green('lint')]])
+  const result = wait(f, ['checks', '7', '--period', '1'])
+  assert.equal(result.status, 0, result.stdout || result.stderr)
+  assert.equal(result.json.result.attempts, 2)
+  assert.deepEqual(result.json.result.last.checks.map(check => check.conclusion), ['SUCCESS', 'SKIPPED'])
+})
+
+test('wait checks holds while a queued run, reported with the zero start time, replaces an older green run', t => {
+  const queued = run('checks', 'QUEUED', '', '0001-01-01T00:00:00Z')
+  const f = fixture(t, [[green('checks', '2026-11-24T10:00:00Z'), queued], [green('checks', '2026-11-24T10:00:00Z'), green('checks', '2026-11-24T10:09:00Z')]])
+  const result = wait(f, ['checks', '7', '--period', '1'])
+  assert.equal(result.status, 0, result.stdout || result.stderr)
+  assert.equal(result.json.result.attempts, 2)
+})
+
+test('wait checks reports a conflict when the PR conflicts with its base and no check ran', t => {
+  const f = fixture(t, [[]], { state: 'ci' }, { mergeable: 'CONFLICTING' })
+  const result = wait(f, ['checks', '7'])
+  assert.equal(result.status, 1, result.stdout || result.stderr)
+  assert.match(result.json.error.message, /PR #7 conflicts with its base/)
+  assert.match(result.json.error.message, /aaaaaaaa/)
+  assert.match(result.json.error.repair, /ndev github merge-main --pr 7/)
+})
+
+test('wait checks reports a conflict, not a pass, when the only check is skipped', t => {
+  const f = fixture(t, [[skipped()]], { state: 'ci' }, { mergeable: 'CONFLICTING' })
+  const result = wait(f, ['checks', '7'])
+  assert.equal(result.status, 1, result.stdout || result.stderr)
+  assert.match(result.json.error.message, /conflicts with its base/)
+})
+
+const EARLIER = 'b'.repeat(40)
+const earlierRuns = { [EARLIER]: [['test', 'SUCCESS'], ['lint', 'SUCCESS'], ['Proof', 'SKIPPED']] }
+
+test('wait checks waits for the checks that ran on the earlier commit to register on the new head', t => {
+  const f = fixture(t, [[green('lint')], [green('lint'), green('test')]], { state: 'ci' }, { earlier: earlierRuns })
+  const result = wait(f, ['checks', '7', '--period', '1'])
+  assert.equal(result.status, 0, result.stdout || result.stderr)
+  assert.equal(result.json.result.attempts, 2)
+  assert.ok(f.calls().some(call => call.startsWith(`api repos/{owner}/{repo}/commits/${EARLIER}/check-runs`)), f.calls().join('\n'))
+})
+
+test('wait checks passes when every check of the earlier commit that was not skipped is on the head', t => {
+  const f = fixture(t, [[green('lint'), green('test')]], { state: 'ci' }, { earlier: earlierRuns })
+  const result = wait(f, ['checks', '7'])
+  assert.equal(result.status, 0, result.stdout || result.stderr)
+  assert.equal(result.json.result.attempts, 1)
+})
+
+test('wait checks reports the conflict when the earlier commit checks never registered and the PR conflicts', t => {
+  const f = fixture(t, [[green('lint')]], { state: 'ci' }, { earlier: earlierRuns, mergeable: 'CONFLICTING' })
+  const result = wait(f, ['checks', '7'])
+  assert.equal(result.status, 1, result.stdout || result.stderr)
+  assert.match(result.json.error.message, /conflicts with its base/)
+  assert.match(result.json.error.message, /test/)
+})
+
+test('wait checks matches an earlier check whose name contains a slash', t => {
+  const f = fixture(t, [[green('lint')], [green('lint'), green('codecov/patch', '2026-11-24T10:06:00Z')]], { state: 'ci' }, { earlier: { [EARLIER]: [['lint', 'SUCCESS'], ['codecov/patch', 'SUCCESS']] } })
+  const result = wait(f, ['checks', '7', '--period', '1'])
+  assert.equal(result.status, 0, result.stdout || result.stderr)
+  assert.equal(result.json.result.attempts, 2)
+})
+
+test('wait checks looks past an earlier commit whose checks were all skipped', t => {
+  const older = 'c'.repeat(40)
+  const f = fixture(t, [[green('lint')], [green('lint'), green('test')]], { state: 'ci' }, { earlier: { [EARLIER]: [['Proof', 'SKIPPED']], [older]: [['test', 'SUCCESS']] } })
+  const result = wait(f, ['checks', '7', '--period', '1'])
+  assert.equal(result.status, 0, result.stdout || result.stderr)
+  assert.equal(result.json.result.attempts, 2)
+})
+
+test('wait checks reads the earlier commits only once the head has no running or failed check', t => {
+  const f = fixture(t, [[run('lint', 'QUEUED', '', '2026-11-24T10:05:00Z')], [green('lint')]], { state: 'ci' }, { earlier: { [EARLIER]: [['lint', 'SUCCESS']] } })
+  const result = wait(f, ['checks', '7', '--period', '1'])
+  assert.equal(result.status, 0, result.stdout || result.stderr)
+  assert.deepEqual(f.calls().map(call => call.split(' ')[0]), ['pr', 'pr', 'api', 'api'])
 })
