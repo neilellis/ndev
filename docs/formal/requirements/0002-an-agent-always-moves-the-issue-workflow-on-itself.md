@@ -14,8 +14,10 @@ decided_by: ""
 verification: unassigned
 issues:
   - 347
+  - 353
 prs:
   - 349
+  - 367
 ---
 
 ## Statement
@@ -42,6 +44,8 @@ A move is a `skip` or a `goto`, by the agent or by the human. A skip of `ci` or 
 - File: scripts/export/flow/cli.ts
 - PR: https://github.com/neilellis/ndev/pull/349
 - Issue: https://github.com/neilellis/ndev/issues/347
+- PR: https://github.com/neilellis/ndev/pull/367
+- Issue: https://github.com/neilellis/ndev/issues/353
 - File: hooks/workflow/watchdog.ts
 - File: hooks/workflow/interview-model.ts
 

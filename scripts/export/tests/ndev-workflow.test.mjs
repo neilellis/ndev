@@ -1451,6 +1451,46 @@ test('on enables a stopped workflow in the same state and gives the next step ag
   assert.match(human.stdout, /Next: /)
 })
 
+test('off records the agent that ran it and never claims a human did', () => {
+  const p = project()
+  const fake = services(p)
+  const result = answer(cli(p, ['off'], fake))
+  assert.equal(recordOf(p).off.by, 'agent')
+  assert.equal(recordOf(p).off.reason, 'Disabled by the agent.')
+  assert.match(result.text, /Off for this issue, by the agent: Disabled by the agent\./)
+  assert.doesNotMatch(JSON.stringify(recordOf(p).off), /human/)
+})
+
+test('off keeps the reason it is given and records the agent beside it', () => {
+  const p = project()
+  const fake = services(p)
+  answer(cli(p, ['off', 'Pause for the demo'], fake))
+  assert.deepEqual({ ...recordOf(p).off, at: 0 }, { at: 0, reason: 'Pause for the demo', by: 'agent' })
+})
+
+test('off run in a terminal records the human', () => {
+  const p = project()
+  const fake = services(p)
+  const command = `import { runFlow } from ${JSON.stringify(new URL('../flow/cli.ts', import.meta.url))}; Object.defineProperty(process.stdin, 'isTTY', {value:true}); Object.defineProperty(process.stderr, 'isTTY', {value:true}); console.log(JSON.stringify(runFlow(['off'])))`
+  output(spawnSync(process.execPath, ['--input-type=module', '-e', command], { cwd: p.work, env: { ...env, ...fake }, encoding: 'utf8', input: '' }))
+  assert.equal(recordOf(p).off.by, 'human')
+  assert.equal(recordOf(p).off.reason, 'Disabled by the human.')
+})
+
+test('checkpoint refuses a PR that was merged without the new commits and names the follow-up PR path', () => {
+  const p = project()
+  const fake = services(p)
+  const merged = join(p.dir, 'merged-pr.json')
+  writeFileSync(merged, JSON.stringify({ number: 9, state: 'closed', merged: true }))
+  writeFileSync(join(p.work, 'next.txt'), 'late fix\n')
+  const before = git(p.work, 'rev-parse', 'HEAD')
+  const { message, repair } = refusal(cli(p, ['checkpoint', '--message', 'Late fix', '--file', 'next.txt'], { ...fake, REPAIR_PR: merged }), 1)
+  assert.match(message, /PR #9 is merged/)
+  assert.match(repair, /git switch -c <follow-up-branch>/)
+  assert.match(repair, /ndev flow repair --issue 7 --pr <new-pr>/)
+  assert.equal(git(p.work, 'rev-parse', 'HEAD'), before)
+})
+
 test('finished-interview runs the base check of light and heavy mode and returns a failed check for retry', () => {
   for (const [mode, script] of [['light', 'pre-commit-check.sh'], ['heavy', 'pre-push-check.sh']]) {
     const p = project()

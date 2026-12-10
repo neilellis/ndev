@@ -675,9 +675,10 @@ function rewrite(text: string, wf?: Workflow): string {
     .replace(/(?<![\w/.-])ndev:([a-z0-9-]+)/g, 'ndev-$1')
 }
 
+const mover = () => (process.stdin.isTTY && process.stderr.isTTY ? 'human' : 'agent')
 function report(wf: Workflow, config: Config, notes: string[]) {
   const lines = [
-    wf.off ? `Off for this issue: ${wf.off.reason}.` : '',
+    wf.off ? `Off for this issue${wf.off.by ? `, by the ${wf.off.by}` : ''}: ${wf.off.reason}.` : '',
     wf.blocked?.message ? `Blocked: ${wf.blocked.message}` : '',
     `State: ${wf.state}${wf.previous ? ` (then ${wf.previous})` : ''}. Issue #${wf.issue}, mode ${wf.mode}, steering ${wf.steering}.`,
     wf.prs[0] ? `PR: ${prUrl(wf)}` : wf.prTitle ? 'PR: none yet. The first push opens the draft PR.' : '',
@@ -793,6 +794,12 @@ function started(root: string, config: Config, args: Args) {
   return report(wf, config, [`Issue #${issue}: ${info.title}`, ...notes])
 }
 
+function refuseMergedPr(wf: Workflow, verb: string) {
+  const n = wf.prs[0]
+  if (!n || wf.direct || !readPr(wf, n).merged) return
+  const shared = wf.pr ? `ndev flow off --pr ${n}, then ` : ''
+  throw new Fail(1, `ndev-flow ${verb}: PR #${n} is merged, so a commit pushed to ${wf.branch} reaches no review. Nothing changed. Repair: keep the unpushed commits and put them on a follow-up PR: git switch -c <follow-up-branch>, git push -u origin <follow-up-branch>, open a PR that says Closes #${wf.issue} (ndev project pr-new), then ${shared}ndev flow repair --issue ${wf.issue} --pr <new-pr>. Do not push the merged branch with plain git. ndev flow skip <reason> and ndev flow goto <state> <reason> still move the workflow.`)
+}
 function checkpoint(wf: Workflow, config: Config, args: Args) {
   const message = need(args, 'message')
   const files = list(need(args, 'files'))
@@ -809,6 +816,7 @@ function checkpoint(wf: Workflow, config: Config, args: Args) {
   const branch = gitOk(wf.root, 'branch', '--show-current')
   const localBranch = wf.localBranch || wf.branch
   if (branch !== localBranch || (branch === wf.base && !wf.direct)) throw new Fail(1, `Checkpoint for #${wf.issue} expects ${localBranch}, found ${branch || 'detached HEAD'} (base ${wf.base}). Repair: git switch ${localBranch}.`)
+  refuseMergedPr(wf, 'checkpoint')
   const op = wf.op?.tool === 'checkpoint' ? wf.op : { id: opId(wf, 'checkpoint'), tool: 'checkpoint' }
   wf.op = op
   save(wf)
@@ -1585,7 +1593,6 @@ function leaveInterviewFile(wf: Workflow, verb: string): string[] {
   return [`The chat round "${chatRound.title}" had no answers, and it is dropped.`]
 }
 
-const mover = () => (process.stdin.isTTY && process.stderr.isTTY ? 'human' : 'agent')
 function jumpTo(wf: Workflow, config: Config, verb: string, to: Position, reason: string) {
   const from = wf.state
   if (!wf.pr && wf.prs[0] && !['setup', 'interviewing', 'planning', 'developing'].includes(to.state)) {
@@ -2195,7 +2202,10 @@ function dispatchFlow(argv: string[], options: { json?: boolean }) {
     if (request) return request
   }
   if (command === 'on' || command === 'off') {
-    if (command === 'off') wf.off = { at: now(), reason: args.reason || 'Disabled by the human.' }
+    if (command === 'off') {
+      const by = mover()
+      wf.off = { at: now(), reason: args.reason || `Disabled by the ${by}.`, by }
+    }
     else delete wf.off
     save(wf)
     return report(wf, config, [`Workflow ${command} for #${wf.issue}.`])

@@ -156,7 +156,7 @@ async function run($: EngineInterface, args: string, getProject: () => Project, 
     const reason = tail || 'no reason given'
     const saved = await saveFresh($, wf, 'off', async w => {
       await clearBlock($, w, notes)
-      w.off = { at: now, reason }
+      w.off = { at: now, reason, by: 'human' }
     })
     await record($, saved, `off (${reason}).`, notes)
     return `The workflow of ${labelOf(saved)} is off: its tools refuse and no reminder comes. The state stays "${saved.state}".${said(notes)}`
