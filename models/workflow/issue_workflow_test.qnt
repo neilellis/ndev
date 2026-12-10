@@ -333,6 +333,20 @@ module hack_test {
       .then(doneReady)
       .expect(wf.state == "done" and pr.life == "open")
 
+  run smokeEvidenceForHeadKeepsFinishingTest =
+    hackStart
+      .then(checkpointWith(true, false))
+      .then(finishedHacking)
+      .then(finishedDevelopmentWith(false))
+      .then(finishedReview)
+      .then(ciEndsWith("green"))
+      .then(finishedChecksWith(false))
+      .expect(wf.state == "smoke")
+      .then(finishedSmoke)
+      .expect(wf.state == "finishing" and wf.smokeEv == "head")
+      .then(finishedChecksWith(true))
+      .expect(wf.state == "finishing")
+
   run hackRefusesAutoTest = hackStart.then(setAuto.fail())
 
   run hackHeldWorkBlocksNoChangeDoneAfterMergeTest =

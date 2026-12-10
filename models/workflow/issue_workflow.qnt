@@ -455,7 +455,7 @@ module issue_workflow {
     if (pr.checks == "red") all {
       all { wf' = { ...wf, attempts: wf.attempts + 1 }, visited' = visited, last' = "finishedChecksRed" },
     } else all {
-      val smoke = needsSmoke or wf.smokeDue
+      val smoke = (needsSmoke or wf.smokeDue) and wf.smokeEv != "head"
       moved({ ...wf, attempts: 0, checksEv: "agent" }, afterTool(wf.state, wf.previous, "finishedChecks", { ...factsOf(wf), smoke: smoke }), "finishedChecks"),
     },
     iv' = iv, pr' = pr, branch' = branch, issue' = issue, jumped' = jumped,

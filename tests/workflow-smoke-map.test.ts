@@ -94,6 +94,20 @@ test('documents only now go to the smoke stage after the checks', async ($, on) 
   expect(r.text).toContain('each changed document')
 })
 
+test('finishedChecks in finishing stays in finishing when smoke evidence exists for HEAD', async ($, on) => {
+  const w = engine(on, { wf: { state: 'finishing', changeTypes: ['docs'], evidence: { smoke: { sha: SHA, text: 'skipped by the human: no preview' } } }, names: ['README.md'] })
+  await start($, w)
+  expect((await tool($, 'finishedChecks')).isError).toBe(false)
+  expect(w.state()?.state).toBe('finishing')
+})
+
+test('finishedChecks in finishing goes to smoke when the smoke evidence is for an older commit', async ($, on) => {
+  const w = engine(on, { wf: { state: 'finishing', changeTypes: ['docs'], evidence: { smoke: { sha: 'bbbbbbbb22222222', text: 'old' } } }, names: ['README.md'] })
+  await start($, w)
+  expect((await tool($, 'finishedChecks')).isError).toBe(false)
+  expect(w.state()?.state).toBe('smoke')
+})
+
 test('a commit of documents in finishing sends a change with no smoke test to the smoke stage', async ($, on) => {
   const w = engine(on, { wf: { state: 'finishing', changeTypes: ['backend'], evidence: { checks: { sha: SHA, text: 'green' } } }, names: ['README.md'] })
   await start($, w)

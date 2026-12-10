@@ -1939,7 +1939,7 @@ async function finishedChecks($: EngineInterface, c: Ctx): Promise<string> {
   wf.evidence.checks = { sha, text: `green: ${checks.green.join(', ') || 'this repository has no checks'}` }
   const range = wf.direct ? `${sha}~1...${sha}` : `origin/${wf.base}...${sha}`
   const changed = (await gitOut(wf.root, $, 'diff', '--name-only', range)).split('\n').filter(Boolean)
-  const withSmoke = { ...facts, smoke: needsSmoke(facts.mode, changed, checks.green, wf.changeTypes) }
+  const withSmoke = { ...facts, smoke: needsSmoke(facts.mode, changed, checks.green, wf.changeTypes) && wf.evidence.smoke?.sha !== sha }
   await move($, c, wf, 'finishedChecks', withSmoke)
   await saveWorkflow($, wf)
   return answer($, wf, withSmoke)
