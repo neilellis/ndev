@@ -75,6 +75,8 @@ run-create) echo '{"ok":true,"result":{"run":{"id":"run-15"}}}' ;;
 task-create) echo '{"ok":true,"result":{"task":{"id":"task-15"}}}' ;;
 worker-start) if [ -n "$START_RECEIPT" ]; then printf '%s\n' "$START_RECEIPT"; exit 1; fi; if [ -n "$START_UNKNOWN" ]; then echo '{"ok":false,"error":{"message":"lost response","data":{"orchestrationRequestId":"req-15"}}}'; exit 1; fi; if [ -n "$START_FAIL" ]; then echo '{"ok":true,"result":{"state":"failed","failedStage":"agent","lastError":"agent refused","dispatchId":"d-failed","projection":{"liveness":{"verdict":"exited"}}}}'; exit 1; fi; echo '{"ok":true,"result":{"state":"ready","dispatchId":"d-15","effects":[{"kind":"worktree","id":"w-15"}]}}' ;;
   esac ;;
+'terminal list') echo '{"ok":true,"result":{"terminals":[],"totalCount":'"\${TERMINAL_COUNT:-3}"'}}' ;;
+'orchestration worker-release') if [ -n "$RELEASE_FAIL" ]; then echo '{"ok":false,"error":{"message":"release_unknown for terminal"}}'; exit 1; fi; echo '{"ok":true,"result":{"terminalState":"released"}}' ;;
 'orchestration request-show') echo '{"ok":true,"result":{"state":"completed"}}' ;;
 'orchestration worker-list')
   if [ -n "$WORKER_PAGED" ]; then
@@ -154,6 +156,59 @@ test('a partial launch records the Run and failed dispatch receipt without relau
   const repaired = p.ok(['launch'])
   assert.equal(repaired.groups[0].status, 'running')
   assert.match(p.log(), /--retry-of d-failed/)
+})
+const setupFailure = '{"ok":true,"result":{"state":"failed","failedStage":"setup_start","lastError":"Setup terminal failed to start before the gated agent launch","dispatchId":"d-failed","projection":{"liveness":{"verdict":"exited"}}}}'
+test('a worker start that fails with Orca at its terminal cap names the cap and the repair', t => {
+  const p = project(t)
+  p.ok(['start', '--dry-run', '--open'])
+  p.json({ groups: [group([12, 15, 20])] })
+  p.ok(['groups', '--file', p.input])
+  const result = p.cli(['launch'], { START_RECEIPT: setupFailure, TERMINAL_COUNT: '256' })
+  assert.equal(result.status, 1)
+  assert.match(result.error.message, /256 of 256 terminals/)
+  assert.match(result.error.message, /Setup terminal failed to start/)
+  assert.match(result.error.repair, /worker-release/)
+  assert.match(p.log(), /orca terminal list/)
+  const group12 = p.ok(['status']).groups[0]
+  assert.match(group12.error, /256 of 256 terminals/)
+})
+test('a worker start that fails below the terminal cap does not blame the cap', t => {
+  const p = project(t)
+  p.ok(['start', '--dry-run', '--open'])
+  p.json({ groups: [group([12, 15, 20])] })
+  p.ok(['groups', '--file', p.input])
+  const result = p.cli(['launch'], { START_RECEIPT: setupFailure, TERMINAL_COUNT: '40' })
+  assert.equal(result.status, 1)
+  assert.match(result.error.message, /Setup terminal failed to start/)
+  assert.doesNotMatch(result.error.message, /terminals in use/)
+})
+test('refresh releases the terminal of a finished worker once', t => {
+  const p = project(t)
+  p.ok(['start', '--dry-run', '--open'])
+  p.json({ groups: [group([12, 15, 20])] })
+  p.ok(['groups', '--file', p.input])
+  p.ok(['launch'])
+  const status = p.ok(['refresh'])
+  assert.equal(status.groups[0].status, 'done')
+  assert.equal(status.groups[0].terminalReleased, true)
+  assert.equal(p.log().match(/orca orchestration worker-release --dispatch d-15/g).length, 1)
+  p.ok(['refresh'])
+  assert.equal(p.log().match(/orca orchestration worker-release/g).length, 1)
+})
+test('a failed terminal release is recorded and retried on the next refresh', t => {
+  const p = project(t)
+  p.ok(['start', '--dry-run', '--open'])
+  p.json({ groups: [group([12, 15, 20])] })
+  p.ok(['groups', '--file', p.input])
+  p.ok(['launch'])
+  const first = p.ok(['refresh'], { RELEASE_FAIL: '1' })
+  assert.equal(first.groups[0].status, 'done')
+  assert.notEqual(first.groups[0].terminalReleased, true)
+  assert.match(first.groups[0].releaseError, /release_unknown/)
+  const second = p.ok(['refresh'])
+  assert.equal(second.groups[0].terminalReleased, true)
+  assert.equal(second.groups[0].releaseError, undefined)
+  assert.equal(p.log().match(/orca orchestration worker-release/g).length, 2)
 })
 test('an uncertain Orca start recovers the request before replay on the same Run', t => {
   const p = project(t)
