@@ -22,7 +22,7 @@ jobs:
       checks: write
       issues: read
     env:
-      NDEV_REF: 4c1eb81b95b52e76058bed34ebac2459fa67ddee
+      NDEV_REF: 4dd069c737eb6ebd64eebeb5f9d64df53e8b4a4d
       CLAUDE_CODE_VERSION: 2.1.331
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

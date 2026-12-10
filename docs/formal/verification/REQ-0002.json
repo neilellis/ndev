@@ -1,0 +1,49 @@
+{
+  "requirement": "REQ-0002",
+  "checks": [
+    {
+      "name": "agent moves through the CLI",
+      "run": [
+        "node",
+        "--test",
+        "tests/ndev-flow-agent-moves.test.mjs"
+      ],
+      "files": [
+        "tests/ndev-flow-agent-moves.test.mjs"
+      ],
+      "proof": "^ℹ pass [1-9]\\d*$"
+    },
+    {
+      "name": "workflow model tests",
+      "run": [
+        "scripts/ci/formal-check.sh"
+      ],
+      "files": [
+        "scripts/ci/formal-check.sh",
+        "models/workflow/issue_workflow.qnt",
+        "models/workflow/issue_workflow_test.qnt"
+      ],
+      "proof": "^formal-check: .* [1-9]\\d* tests passed\\.$"
+    }
+  ],
+  "judgement": {
+    "verdict": "counter-example",
+    "by": "a fresh Claude Opus 5.5 agent",
+    "evidence": "VERDICT: counter-example\n\n**Case:** call `started` on an issue that has an open \"blocked-by\" dependency, as a new workflow or one still in `setup`, with no check scripts missing. The workflow then goes into `blocked`, and the only message is \"Issue #N waits for #M.\" That is a dependency on another issue, not a question that the human alone can answer. The Statement says \"`blocked` is only for a question that the human alone can answer\", so this case breaks it.\n\n**Lines that cause it:**\n- `/Users/neil/orca/workspaces/ndev/fing-annoying/hooks/workflow/tools.ts:1018`: `blockers` holds the open issues from `gh blocked-by list <issue>`.\n- `/Users/neil/orca/workspaces/ndev/fing-annoying/hooks/workflow/tools.ts:1054`: passes `blockerOpen: blockers.length > 0` to `afterStarted`.\n- `/Users/neil/orca/workspaces/ndev/fing-annoying/hooks/workflow/machine.ts:289`: `return facts.blockerOpen ? { state: 'blocked', previous: first } : { state: first }`.\n- `/Users/neil/orca/workspaces/ndev/fing-annoying/hooks/workflow/tools.ts:1074-1077`: calls `enterBlocked` with the message `Issue #${issue} waits for ${blockers...}.`. That raises the human alert, and `orcaView` sets `attention: true`. No question is asked.\n\nThe agent can still leave this block with `unblocked` or `goto`. The broken part is the use of `blocked`, not the way out.\n\n**Other cases I tried, with no counter-example found:**\n- **skip and goto in every state except `wait` and `done`:** in `/Users/neil/orca/workspaces/ndev/fing-annoying/hooks/workflow/tools.ts`, `agentJump` and `jump` (about lines 2036-2135) refuse only `wait` and `done`. Each move needs a reason, asks no human, and writes a PR comment.\n  - `skip` is refused in `finishing`, `developed` and `blocked` (`afterSkip`, `machine.ts:273-280`). Each of those refusals names `goto`, so I did not count it.\n  - `goto` cannot reach `developed`, `blocked` or `wait` (`GOTO_STATES`). It is also refused past development while other issues share the PR, and for `done` with no PR or with HEAD not pushed. I did not count these as counter-examples. A strict reading of \"any state\" might.\n- **Wrong-state refusals name skip and goto:** `wrong()` adds `MOVE_ON` (`machine.ts:57-61`). The tools wrapper adds it to the other refusals (`tools.ts:3981`). The CLI adds it through `withWayOn`, and `moveFor` passes on the `wrong()` text (`scripts/export/flow/cli.ts:257`, `2108-2110`).\n  - The CLI red-checks message (`cli.ts:645`) names `skip` but not `goto`. That refusal is in the right state, so it is not this rule.\n- **Red checks:** `finishedChecks` refuses and counts the attempts, but it never blocks (`tools.ts` around line 1935). The watchdog only prompts the agent. Its one block is for a PR closed with no merge, which is a question for the human (`watchdog.ts:320`).\n- **Plan sign-off block** (`machine.ts:149`): interactive steering, at a project level that may not merge. It asks the human a question, and `goto` ends it.\n\n**What I did not do:** I read only the parts of `tools.ts` and `cli.ts` that bear on these cases, so a refusal elsewhere in them could still lack `MOVE_ON`. I did not read the Quint models or the test file, and I did not run either check.\n",
+    "commit": "715c28d100da434c89cbb3483eb68509621a1000",
+    "covers": {
+      "statement": "sha256:45760bd86862eec796a86d10f6dcd90d348ac46a4b49fa91823d7a417198420f",
+      "code hooks/workflow/tools.ts": "sha256:df42a53926b84d819207e0bb3fd2fcb3756109712795b715ddbca5cefc8fec94",
+      "code hooks/workflow/machine.ts": "sha256:d08c2cffb3497557d3de2921c6d948cf0a4f53fe5607e740226c89106275f929",
+      "code hooks/workflow/command.ts": "sha256:8745c491aa50c9a3d3d4166aef57f953da33756a28b2fef0c48a63af258758f7",
+      "code scripts/export/flow/cli.ts": "sha256:45ee768ba65d4f383cf7b22dd9a01b0e32db7cee4b07bdeae71f2f9cd6c63f54",
+      "code hooks/workflow/watchdog.ts": "sha256:2a9a15c601fe64aecf3f003f6235b7768377573b0f45efd26e145891ef9c2b3a",
+      "code hooks/workflow/interview-model.ts": "sha256:e41d36304dd028aa8f7068a18b1791908d661bb95c99fd47ba0fee7694b44c25",
+      "checks": "sha256:7e4f436651ca031f004549b7ff549733d9965dc7afddb15ff4d753bb3a41663b",
+      "check test tests/ndev-flow-agent-moves.test.mjs": "sha256:09703024857fe13d30ebd83a98a5f19c97d8d8446f95f52e80919eebfa2f35d9",
+      "check test scripts/ci/formal-check.sh": "sha256:27aab555adc1f14c4e18e353a49c461319d98b2e20f27ba143097084e265afd6",
+      "check test models/workflow/issue_workflow.qnt": "sha256:5d96d16fc6a95a46d3a8d05897ea68b99734bc9e9c73d5c3883b49949c8c544b",
+      "check test models/workflow/issue_workflow_test.qnt": "sha256:67605ae8d62efc73b35d16b4ca113bf7bbc66fe2ed4df28844b7f13bb8652b05"
+    }
+  }
+}

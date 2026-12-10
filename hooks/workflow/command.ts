@@ -1,14 +1,12 @@
-// /flow <command>: the human's controls over the workflow. These outrank the state machine:
-// a skip or a goto is the human's decision, so it holds at any project level, and the PR records it.
+// /flow <command>: the human's controls over the workflow. The agent has skip and goto as tools too,
+// so a skip or a goto holds at any project level, and the PR records who made it.
 import { read } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import { saveSetting } from '../config'
 import type { LoadedConfig } from '../config'
-import { Refuse, comment, git, head, markReady, readPr, withdrawAlert } from './effects'
-import { afterSkip } from './machine'
-import type { State } from './machine'
-import { boundRoot, closeInterviewForHuman, endAsking, factsFor, inFreeTurn, isStaleWrite, isWaitRunning, labelOf, loadWorkflow, readEffective, readHeld, waitHolder, moved, saveWorkflow, hasDeclined, setDeclined, startReview, stepOf } from './tools'
+import { comment, withdrawAlert } from './effects'
+import { boundRoot, factsFor, inFreeTurn, isStaleWrite, isWaitRunning, jump, labelOf, loadWorkflow, readEffective, waitHolder, moved, saveWorkflow, hasDeclined, setDeclined, stepOf } from './tools'
 import type { Workflow } from './tools'
 import { EPIC_HELP, epicCommand } from './epic'
 import { watcherNote } from './watchdog'
@@ -27,8 +25,6 @@ const HELP = [
   '/flow off project, /flow on project: the same for the whole project, in .ndev.json.',
   ...EPIC_HELP,
 ].join('\n')
-
-const GOTO: State[] = ['setup', 'interviewing', 'planning', 'developing', 'hardening', 'reviewing', 'ci', 'smoke', 'finishing', 'revising', 'done']
 
 type Project = LoadedConfig | undefined
 
@@ -204,80 +200,14 @@ async function run($: EngineInterface, args: string, getProject: () => Project, 
   }
 
   const facts = await factsFor($, wf.root, project, wf)
-  let to: State
   // Model: models/workflow/issue_workflow.qnt#humanSkip
-  // Model: models/workflow/issue_workflow.qnt#humanMovesTo
-  if (verb === 'skip') {
-    const move = afterSkip({ state: wf.state, previous: wf.previous }, facts.mode, facts.steering)
-    if ('refused' in move) return move.refused
-    to = move.state
-  } else {
-    // Model: models/workflow/issue_workflow.qnt#humanGoto
-    // Model: models/workflow/issue_workflow.qnt#humanMovesTo
-    const wanted = rest[0] as State | undefined
-    if (!wanted || !GOTO.includes(wanted)) return `/flow goto needs one of: ${GOTO.join(', ')}.`
-    if (wanted === wf.state) return `/flow goto: ${labelOf(wf)} is already in the state "${wf.state}". Nothing changed.`
-    to = wanted
-  }
-  // Past development a PR has one record. One issue alone cannot go there while the PR has others.
-  if (!wf.pr && wf.prs[0] && !['setup', 'interviewing', 'planning', 'developing'].includes(to)) {
-    const others = (await readHeld($, wf.root)).issues.filter(o => o.issue !== wf.issue && o.prs[0] === wf.prs[0] && o.state !== 'done')
-    if (others.length) {
-      const all = [wf, ...others].map(o => o.issue).sort((a, b) => a - b).join(', ')
-      return `/flow ${verb}: PR #${wf.prs[0]} also carries ${others.map(o => `#${o.issue} ("${o.state}")`).join(', ')}, so issue #${wf.issue} cannot go past development alone. Nothing changed. Repair: have the agent call finishedDevelopment with the issues ${all}. Then /flow ${verb} works on the PR.`
-    }
-  }
+  // Model: models/workflow/issue_workflow.qnt#humanGoto
   const reason = (verb === 'skip' ? tail : rest.slice(1).join(' ')) || 'no reason given'
-  const from = wf.state
-  if (to === 'done') {
-    if (!wf.direct && !wf.prs.length) return `/flow goto done: ${labelOf(wf)} has no PR, so nothing is ready for a human. Nothing changed. Have the agent call started: it opens the draft PR.`
-    const pushed = await git(wf.root, $, 'rev-parse', `origin/${wf.branch}`)
-    if (pushed.stdout.trim() !== (await head(wf.root, $))) return `/flow goto done: HEAD is not pushed to origin/${wf.branch}. Nothing changed. Use goto finishing, and have the agent call checkpoint with no files.`
-  }
-  if ((from === 'interviewing' || (['blocked', 'wait'].includes(from) && wf.previous === 'interviewing')) && to !== 'interviewing') {
-    try {
-      await closeInterviewForHuman($, wf, `run /flow ${verb} again`)
-    } catch (error) {
-      if (error instanceof Refuse) return `/flow ${verb}: ${error.message}`
-      throw error
-    }
-  }
-  await clearBlock($, wf, notes)
-  // Only finishedReview marks the PR ready and pushes, so a human move past it does that part here.
-  const pastReview = from === 'reviewing' && to !== 'developing' && to !== 'planning' && to !== 'reviewing'
-  let holds = ''
-  if (pastReview) {
-    if (wf.prs[0]) {
-      try {
-        const pr = await readPr($, wf.root, wf.repo, wf.prs[0])
-        // Model: models/workflow/issue_workflow.qnt#humanConvertsToDraft
-        if (pr.draft) await markReady($, wf.root, wf.repo, pr.number)
-      } catch (error) {
-        notes.push(`PR #${wf.prs[0]} was not marked ready: ${error instanceof Error ? error.message : String(error)}. Repair: gh pr ready ${wf.prs[0]}.`)
-      }
-    }
-    if ((await git(wf.root, $, 'rev-parse', `origin/${wf.branch}`)).stdout.trim() !== (await head(wf.root, $))) holds = ' A commit is held and not pushed: call checkpoint with no files.'
-  }
-  // A skip of the phase's check leaves evidence for `done`, marked as the human's decision.
-  const sha = await head(wf.root, $)
-  if (from === 'setup' && verb === 'skip') wf.noChecks = true
-  if ((from === 'ci' && verb === 'skip') || (verb === 'goto' && ['finishing', 'smoke', 'done'].includes(to) && wf.evidence.checks?.sha !== sha)) {
-    wf.evidence.checks = { sha, text: `skipped by the human: ${reason}`, byHuman: true }
-  }
-  if (from === 'smoke' && verb === 'skip') wf.evidence.smoke = { sha, text: `skipped by the human: ${reason}` }
-  wf.attempts = 0
-  wf.nudges = { count: 0 }
-  if (from === 'interviewing') notes.push(...(await endAsking($, wf)))
-  moved(wf, `human:${verb}`, { state: to }, now)
-  await saveWorkflow($, wf)
-  if (to === 'reviewing') {
-    notes.push(await startReview($, wf, facts))
-    await saveWorkflow($, wf)
-  }
-  const what = verb === 'skip' ? `skip "${from}", at ${sha.slice(0, 8)}: ${reason}` : `goto "${to}" from "${from}", at ${sha.slice(0, 8)}: ${reason}`
-  await record($, wf, what, notes)
-  if (to !== 'done') await tellAgent($, wf, project, from === 'setup' && !wf.direct && !wf.prs.length ? `The human moved the workflow past setup (${reason}), and it has no PR yet: call started with issue ${wf.issue} now, which opens the draft PR.` : `The human moved the workflow from "${from}" (${reason}). Do not go back to that phase.${holds}`)
-  return `${labelOf(wf)} moved from "${from}" to "${to}".${said(notes)}`
+  const result = await jump($, wf, facts, verb as 'skip' | 'goto', rest[0], reason, 'human')
+  if ('refused' in result) return result.refused
+  const { from, holds } = result
+  if (wf.state !== 'done') await tellAgent($, wf, project, from === 'setup' && !wf.direct && !wf.prs.length ? `The human moved the workflow past setup (${reason}), and it has no PR yet: call started with issue ${wf.issue} now, which opens the draft PR.` : `The human moved the workflow from "${from}" (${reason}). Do not go back to that phase.${holds}`)
+  return `${labelOf(wf)} moved from "${from}" to "${wf.state}".${said(result.notes)}`
 }
 
 async function answerCommand($: EngineInterface, args: string, getProject: () => Project, setProject: (p: LoadedConfig) => void) {

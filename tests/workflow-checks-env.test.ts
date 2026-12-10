@@ -341,7 +341,7 @@ test('in review the push hook does not offer an empty checkpoint, and names fini
   const r = await $.tool.call({ tool: 'Bash', command: 'git push origin HEAD' } as never) as { deny?: string }
   expect(r.deny).not.toContain('With no files it pushes a held commit')
   expect(r.deny).toContain('finishedReview')
-  expect(r.deny).toContain('/flow skip')
+  expect(r.deny).toContain('call skip with the reason')
 })
 
 test('while an issue waits for the others on its PR the push hook names finishedDevelopment, not a skip alone', async ($, on) => {
@@ -370,7 +370,7 @@ test('an empty checkpoint in review names the held commit and finishedReview, no
   expect(r.text).toContain('cccc1234')
   expect(r.text).toContain('"reviewing"')
   expect(r.text).toContain('finishedReview')
-  expect(r.text).toContain('/flow skip')
+  expect(r.text).toContain('call skip with the reason')
 })
 
 test('an empty checkpoint with nothing to push is still refused', async ($, on) => {

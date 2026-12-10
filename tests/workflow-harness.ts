@@ -73,7 +73,7 @@ export const engine = (on: On, opts: Opts = {}) => {
     agentCwd: undefined as string | undefined, spawnedAtSweep: -1, ahead: undefined as string | undefined, unmerged: '0', claimFails: '', boardFails: '', boardCards: [{ number: 7, itemId: 'I7' }] as { number: number; itemId: string }[], sweepExit: 0, sweepOutput: 'base 2, head 2', stopFails: '', now: 0, sha: SHA, upstream: SHA, dirty: [] as string[], untracked: [] as string[], staged: false, failCheck: '', hugeCheck: '', hugeExit: 0, scripts: opts.scripts ?? true, agents: [] as { id: string; status: string }[],
     otherWorktrees: [] as string[], worktreeListFails: '', checkHold: undefined as Promise<void> | undefined, onCheck: undefined as (() => void) | undefined, checkMs: {} as Record<string, number>, checkStops: [] as string[],
     prReadsFor: undefined as Record<number, unknown[]> | undefined, issueReadsFor: undefined as Record<number, unknown[]> | undefined,
-    main: opts.main ?? false, claims: [] as string[], names: opts.names ?? ['a.ts'], copyDiffFails: '', draft: '', ghFails: '', orcaOn: false, env: {} as Record<string, string>, orcaFails: '', issueAnswer: undefined as string | undefined, modelFails: false, spawnDeny: '', sleepHold: undefined as Promise<void> | undefined, resumed: false, orcaLinked: null as number | null, branch: undefined as string | undefined, pr: pull(opts.pr), checks: (opts.checks ?? CHECKS({ name: 'ci', conclusion: 'success' })) as unknown,
+    main: opts.main ?? false, claims: [] as string[], names: opts.names ?? ['a.ts'], copyDiffFails: '', draft: '', ghFails: '', blockedBy: [] as { number: number; state: string }[], orcaOn: false, env: {} as Record<string, string>, orcaFails: '', issueAnswer: undefined as string | undefined, modelFails: false, spawnDeny: '', sleepHold: undefined as Promise<void> | undefined, resumed: false, orcaLinked: null as number | null, branch: undefined as string | undefined, pr: pull(opts.pr), checks: (opts.checks ?? CHECKS({ name: 'ci', conclusion: 'success' })) as unknown,
     probeLimits: [] as (number | undefined)[], issueReadMs: 0, editFails: '', rmFails: '', failRead: undefined as ((path: string) => boolean) | undefined, onRead: undefined as ((path: string) => void | Promise<void>) | undefined, sleepYields: false, onSleep: undefined as ((seconds: number) => void) | undefined, clockSleeps: 0, staleSaves: 0, staleSaveMs: 0, saves: 0, failWrite: undefined as ((path: string) => boolean) | undefined, sleepAdvances: false, sleepDrift: [] as number[], sleepAborts: 0, sleepFails: '', immediate: [] as string[], probe: undefined as ((argv: string[]) => Promise<{ exitCode: number; stdout?: string; stderr?: string }> | { exitCode: number; stdout?: string; stderr?: string }) | undefined, probes: [] as string[],
     duringDiff: undefined as (() => Promise<unknown>) | undefined, duringTurnEnd: undefined as (() => Promise<unknown>) | undefined, diffFails: '', orcaGone: false, orcaReachable: true, pageUrl: undefined as string | undefined, pageWidth: undefined as number | undefined, viewportWidth: 0, viewportHeight: 0, pageHeight: undefined as number | undefined, innerScroller: undefined as { element: string; height: number; total: number } | undefined, stuckAt: undefined as number | undefined, scrollY: 0, scrolls: [] as number[], shotsAt: [] as number[], orcaVersion: '1.4.274', loadingImages: 0, sameImages: false, cmpFails: '', dark: false, cpFails: '',
     merging: undefined as string | undefined, unchanged: [] as string[], removed: [] as string[], renamedFrom: [] as string[], committedGone: [] as string[], fromBase: [] as string[], checkEnv: {} as Record<string, Record<string, string> | undefined>,
@@ -84,6 +84,7 @@ export const engine = (on: On, opts: Opts = {}) => {
   const ready: string[] = []
   const prompts: string[] = []
   const toasts: string[] = []
+  const notices: string[] = []
   const spawns: { subagentType?: string; prompt: string; cwd?: string }[] = []
   const modelCalls: { model: string; prompt: string; system?: string }[] = []
   const compacts: unknown[] = []
@@ -156,7 +157,7 @@ export const engine = (on: On, opts: Opts = {}) => {
     return { value: undefined }
   })
   on('ui.toast', (_, e) => { toasts.push(e.text); return { value: undefined } })
-  on('ui.notify', () => ({ value: undefined }) as never)
+  on('ui.notify', (_, e) => { notices.push(JSON.stringify(e)); return { value: undefined } })
   on('ui.open', () => ({ value: { isPlaced: true } }) as never)
   on('ui.close', () => ({ value: undefined }) as never)
   on('ui.status', (_, e) => { statuses.push(e.text); return { value: undefined } })
@@ -351,7 +352,7 @@ export const engine = (on: On, opts: Opts = {}) => {
     if (a[0] === 'bash' && a[1]?.endsWith('gh.sh')) {
       if (!isFixAllPrsRead(line)) gh.push(line)
       if (s.ghFails) return ok('', 1, s.ghFails)
-      if (a[2] === 'blocked-by') return ok('')
+      if (a[2] === 'blocked-by') return ok(s.blockedBy.map(b => JSON.stringify(b)).join('\n'))
       if (a[2] === 'issue-read') s.now += Math.min(s.issueReadMs, e.init?.timeoutMs ?? Infinity)
       const scripted = (a[2] === 'pr-read' ? s.prReadsFor : a[2] === 'issue-read' ? s.issueReadsFor : undefined)?.[Number(a[3])]?.shift()
       if (typeof scripted === 'string') return ok('', 1, scripted)
@@ -506,7 +507,7 @@ export const engine = (on: On, opts: Opts = {}) => {
     return carrier && carrier.state !== 'developing' ? carrier : own
   }
   liveFiles = files
-  return { commandNames, s, spawns, modelCalls, issueAsks, fills, orcaCalls, copies, gh, ready, prompts, toasts, compacts, pushes, commits, alerts, merges, steps, submodules, files, state, prRecord, issueRecord, timers, statuses }
+  return { commandNames, s, spawns, modelCalls, issueAsks, fills, orcaCalls, copies, gh, ready, prompts, toasts, notices, compacts, pushes, commits, alerts, merges, steps, submodules, files, state, prRecord, issueRecord, timers, statuses }
 }
 export type W = ReturnType<typeof engine>
 
@@ -520,7 +521,7 @@ export const start = async ($: Dollar, w?: W) => {
   if (w) w.gh.length = 0 // fix-all-prs reads the repository at the start of a session; that is not the workflow.
 }
 // Each state tool names its issue. A test names it only when the issue is the point of the test.
-export const STATE_TOOLS = ['interview', 'setSteering', 'finishedPlan', 'finishedInterview', 'finishedHacking', 'checkpoint', 'finishedDevelopment', 'finishedReview', 'finishedChecks', 'finishedSmoke', 'finishedRevision', 'blocked', 'unblocked', 'done', 'followUp', 'addMigration', 'waitForSubAgent', 'waitForURL', 'waitForProcessEnd', 'waitForSeconds', 'waitFor', 'waitForPR', 'waitForIssue', 'waitForState']
+export const STATE_TOOLS = ['interview', 'setSteering', 'finishedPlan', 'finishedInterview', 'finishedHacking', 'checkpoint', 'finishedDevelopment', 'finishedReview', 'finishedChecks', 'finishedSmoke', 'finishedRevision', 'blocked', 'unblocked', 'skip', 'goto', 'done', 'followUp', 'addMigration', 'waitForSubAgent', 'waitForURL', 'waitForProcessEnd', 'waitForSeconds', 'waitFor', 'waitForPR', 'waitForIssue', 'waitForState']
 export let liveFiles: Map<string, string> | undefined
 // A test names its target only when the target is the point of the test: the issue, or its PR once it has moved on.
 export function callFor(name: string): Record<string, unknown> {

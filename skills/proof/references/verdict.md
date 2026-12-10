@@ -20,7 +20,7 @@ The verdict is one JSON object. `ndev proof report` refuses a verdict with a pro
 ## Rules
 
 - `head` is the `head` of the plan.
-- The keys are `head`, `summary` and `checks`. The checks are `requirements`, `code`, `visual`, `tests`, `model`, `docs` and `lessons`.
+- The keys are `head`, `summary`, `checks` and `snapshots`. Proof writes `snapshots`, the record of each snapshot request: `call`, `server`, `routes`, `viewports`, `schemes`, `reason`, `outcome` (`shot`, `refused` or `failed`), `cells`, `findings`, and for a refusal or a failure `error` and `repair`. The agent does not write it. The checks are `requirements`, `code`, `visual`, `tests`, `model`, `docs` and `lessons`.
 - Each check that the plan runs is present, with the state `pass`, `fail` or `not-run`. A check that the plan skips is absent, or has the state `skipped`.
 - `state` is `pass`, `fail`, `skipped` or `not-run`.
 - `reason` is required for each state except `pass`.

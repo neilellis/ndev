@@ -179,23 +179,45 @@ test('a matrix that writes no report fails, even when an earlier run left one in
   assert.match(result.json.error.message, /The snapshot matrix for dev server web exited 0/)
 })
 
-test('a route that does not load on the base names the base', t => {
+test('a route that does not load on the base shows as not on the base, since the pull request may add it', t => {
   const port = freePort()
   const { base, root } = repository(t, { base: config(port, { routes: ['/', '/gone'], served: ['/'] }), head: config(port, { routes: ['/', '/gone'] }) })
-  const result = snapshots(root, ['--local', '--base', 'main', '--out', join(base, 'out')])
-  assert.equal(result.status, 1, result.all)
-  assert.match(result.json.error.message, /Dev server web at the base main: \/gone did not load at phone light: HTTP 404/)
-  assert.match(result.json.error.repair, /--base/)
+  const out = join(base, 'out')
+  const result = snapshots(root, ['--local', '--base', 'main', '--out', out])
+  assert.equal(result.status, 0, result.all)
+  const cells = result.json.result.cells
+  assert.equal(cells.find(cell => cell.route === '/gone' && cell.viewport === 'phone' && cell.scheme === 'light').base, null)
+  assert.deepEqual(cells.find(cell => cell.route === '/' && cell.viewport === 'phone' && cell.scheme === 'light').base, { image: 'base/web/shots/root/phone-light.jpg', findings: [] })
+  assert.match(readFileSync(join(out, 'grid.md'), 'utf8'), /### web \/gone\n\n\| \| light \| dark \|\n\|---\|---\|---\|\n\| phone 390×844 \| !\[\/gone phone light\]/)
   assert.deepEqual(git(root, 'worktree', 'list', '--porcelain').match(/^worktree /gm).length, 1)
 })
 
-test('a route that no dev server lists is refused, naming the listed routes', t => {
+test('a route that no dev server lists is shot, since the routes are hints, and a malformed route is refused', t => {
   const port = freePort()
-  const both = config(port, { routes: ['/', '/settings'] })
+  const both = config(port, { routes: ['/'], served: ['/', '/settings'] })
   const { base, root } = repository(t, { base: both, head: both })
-  const result = snapshots(root, ['--local', '--routes', '/nope', '--out', join(base, 'out')])
-  assert.equal(result.status, 2, result.all)
-  assert.match(result.json.error.message, /No dev server lists the route \/nope\. Listed: web: \/, \/settings\./)
+  const result = snapshots(root, ['--local', '--routes', '/settings', '--out', join(base, 'out')])
+  assert.equal(result.status, 0, result.all)
+  assert.deepEqual([...new Set(result.json.result.cells.map(cell => cell.route))], ['/settings'])
+  const bad = snapshots(root, ['--local', '--routes', 'https://example.com/', '--out', join(base, 'out')])
+  assert.equal(bad.status, 2, bad.all)
+  assert.match(bad.json.error.message, /the route "https:\/\/example\.com\/" must start with "\/"/)
+})
+
+test('--viewports and --schemes keep a subset of the configured cells, and refuse a name the settings do not list', t => {
+  const port = freePort()
+  const both = config(port, { routes: ['/'] })
+  const { base, root } = repository(t, { base: both, head: both })
+  const out = join(base, 'out')
+  const result = snapshots(root, ['--local', '--viewports', 'phone', '--schemes', 'dark', '--out', out])
+  assert.equal(result.status, 0, result.all)
+  assert.deepEqual(result.json.result.cells.map(cell => [cell.viewport, cell.scheme]), [['phone', 'dark']])
+  const grid = readFileSync(join(out, 'grid.md'), 'utf8')
+  assert.match(grid, /^\| \| dark \|$/m)
+  assert.doesNotMatch(grid, /desktop/)
+  const unknown = snapshots(root, ['--local', '--viewports', 'watch', '--out', out])
+  assert.equal(unknown.status, 2, unknown.all)
+  assert.match(unknown.json.error.message, /No viewport is named watch\. Listed: phone, desktop\./)
 })
 
 test('--routes keeps only the named routes', t => {

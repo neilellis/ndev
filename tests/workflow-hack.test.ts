@@ -88,12 +88,12 @@ test('a failed pre-push check stops the finishedDevelopment of a hack, and the c
   expect(w.state()?.state).toBe('hardening')
 })
 
-test('the smoke test of a hack cannot be skipped by the agent', async ($, on) => {
+test('the smoke test of a hack takes no skipped report, and names the skip of the phase', async ($, on) => {
   const w = engine(on, { ...HACK, wf: { state: 'smoke' } })
   await start($, w)
   const r = await tool($, 'finishedSmoke', { skipped: 'nothing to see' })
   expect(r.isError).toBe(true)
-  expect(r.text).toContain('/flow skip')
+  expect(r.text).toContain('call skip with the reason')
 })
 
 test('hack mode is interactive only: started, create and setSteering refuse it with auto steering', async ($, on) => {
