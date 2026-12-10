@@ -368,3 +368,33 @@ test('wait state reads another worktree without GitHub, waits for a missing reco
   assert.equal(existsSync(join(root, 'gh.log')), false)
   assert.equal(state().state, 'developing')
 })
+
+const reviewer = root => `if [ "$2" = worker-show ]; then echo '{"ok":true,"result":{"state":"succeeded"}}'; exit 0; fi
+if [ "$2" = worker-read ]; then cat "${root}/transcript.json"; exit 0; fi
+echo "unexpected orca $*" >&2; exit 9
+`
+const said = (...lines) => ({ role: 'assistant', blocks: lines.map(text => ({ type: 'text', text })) })
+
+test('wait agent prints the verdict line and the findings of the reviewer when its dispatch ends', t => {
+  const { root } = fixture(t)
+  const env = fakeBin(t, root, 'orca', reviewer(root))
+  const verdict = `ndev-review-verdict: changes ${'a'.repeat(40)}`
+  const messages = [said('Reading the diff'), said(`Important: scripts/a.ts:4 drops the error.\n${verdict}`)]
+  writeFileSync(join(root, 'transcript.json'), JSON.stringify({ ok: true, result: { dispatchId: 'ctx_rev', source: 'transcript', transcript: { messages, nextCursor: null }, warnings: [] } }))
+  const waited = waitWith(env, root, ['agent', 'dispatch:ctx_rev', '--attempts', '1'])
+  assert.equal(waited.status, 0, waited.stdout || waited.stderr)
+  const { text } = waited.json.result
+  assert.match(text, /Report of ctx_rev/)
+  assert.ok(text.includes(verdict), text)
+  assert.match(text, /scripts\/a\.ts:4 drops the error/)
+  assert.doesNotMatch(text, /Reading the diff/)
+})
+
+test('wait agent still succeeds, and says why, when the report of the finished dispatch cannot be read', t => {
+  const { root } = fixture(t)
+  const env = fakeBin(t, root, 'orca', reviewer(root))
+  writeFileSync(join(root, 'transcript.json'), 'not json')
+  const waited = waitWith(env, root, ['agent', 'dispatch:ctx_rev', '--attempts', '1'])
+  assert.equal(waited.status, 0, waited.stdout || waited.stderr)
+  assert.match(waited.json.result.text, /report of ctx_rev could not be read.*orca orchestration worker-read --dispatch ctx_rev --source transcript/)
+})

@@ -1898,7 +1898,7 @@ test('after three real rounds the agent authorises one review of HEAD, and finis
   }
   const sha = headOf(p)
   const origin = git(p.origin, 'rev-parse', 'feature')
-  assert.match(JSON.parse(output(flow(p, ['status'], fake))).next, /3 review rounds.*ndev flow authorise-review --head <full HEAD commit id> --reason.*--waive-review/)
+  assert.match(JSON.parse(output(flow(p, ['status'], fake))).next, new RegExp(`3 review rounds.*cd ${p.work} && ndev flow authorise-review --head ${sha} --reason "<why>" --issue 7.*--waive-review`))
   assert.equal(starts(fake), 3)
   authorised(p, fake, sha)
   const held = recordOf(p)
@@ -1943,6 +1943,107 @@ test('the agent that owns the workflow authorises one review itself, with no typ
   assert.equal(recordOf(p).owner.session, 'orca-worker')
   assert.equal(starts(fake), 1)
   assert.doesNotMatch(logged(fake.GH_LOG, 'comment').at(-1), /typed phrase/)
+})
+
+test('the review-limit text prints the ready command with the real HEAD and the worktree, and says not to call blocked', () => {
+  const { p, fake, sha } = atTheLimit()
+  const { next } = answer(cli(p, ['status'], fake))
+  assert.ok(next.includes(`cd ${p.work} && ndev flow authorise-review --head ${sha} --reason "<why>" --issue 7`), next)
+  assert.doesNotMatch(next, /<full HEAD commit id>/)
+  assert.match(next, /Do not call blocked to ask for authorise-review.*stay in reviewing/)
+  assert.doesNotMatch(next, /If only the human can answer a question, call blocked/)
+})
+
+test('authorise-review also works in the state blocked (then reviewing), and clears the block', () => {
+  const { p, fake, sha } = atTheLimit({ state: 'blocked', previous: 'reviewing', blocked: { message: 'Run authorise-review for me', at: 1, group: 'agent' } })
+  const result = answer(cli(p, authoriseArgs(sha).slice(1), fake))
+  assert.match(result.text, new RegExp(`Authorised one review of ${sha}`))
+  assert.match(result.text, /Unblocked the issue/)
+  const held = recordOf(p)
+  assert.equal(held.state, 'reviewing')
+  assert.equal(held.previous, undefined)
+  assert.equal(held.blocked, undefined)
+  assert.equal(held.reviewAuthorisation.sha, sha)
+  assert.deepEqual(held.history.at(-1) && [held.history.at(-1).tool, held.history.at(-1).from, held.history.at(-1).to], ['authoriseReview', 'blocked', 'reviewing'])
+  assert.equal(starts(fake), 1)
+})
+
+test('authorise-review in a block that does not come from reviewing names the unblock command', () => {
+  const { p, fake, sha } = atTheLimit({ state: 'blocked', previous: 'ci', blocked: { message: 'Need a key', at: 1, group: 'agent' } })
+  const before = readFileSync(p.file, 'utf8')
+  const refused = refusal(cli(p, authoriseArgs(sha).slice(1), fake), 1)
+  assert.match(`${refused.message} ${refused.repair}`, /#7 is blocked \(then ci\).*ndev flow unblock --issue 7 "<what changed>".*authorise-review/s)
+  assert.equal(readFileSync(p.file, 'utf8'), before)
+})
+
+test('status and the authorise answer print the review dispatch and the exact wait with what its exit codes mean', () => {
+  const { p, fake, sha } = atTheLimit()
+  const wait = 'ndev wait agent dispatch:dispatch-1 --issue 7 --timeout 1200'
+  const result = answer(cli(p, authoriseArgs(sha).slice(1), fake))
+  const status = answer(cli(p, ['status'], fake))
+  for (const text of [result.text, status.next]) {
+    assert.ok(text.includes(wait), text)
+    assert.match(text, /exit 3.*timed out.*still run.*run the same wait again/s)
+    assert.match(text, /exit 0.*report/s)
+  }
+})
+
+test('a checkpoint in reviewing, where no reviewer starts, does not use up a review round', () => {
+  const p = project()
+  const fake = { ...services(p), ORCA_ENVIRONMENT: '' }
+  output(flow(p, ['finished-development', '--issue', '7'], fake))
+  for (const round of [2, 3, 4, 5]) {
+    writeFileSync(join(p.work, 'next.txt'), `round ${round}\n`)
+    output(flow(p, ['checkpoint', '--file', 'next.txt', '--message', `Fix for round ${round}`], fake))
+  }
+  const held = recordOf(p)
+  assert.equal(held.reviewRounds, 0)
+  assert.ok(held.exportReview.runs.every(run => !run.pid && !run.dispatchId))
+  const status = JSON.parse(output(flow(p, ['status'], fake)))
+  assert.doesNotMatch(status.next, /No more reviews will start/)
+  assert.equal(held.exportReview.sha, headOf(p))
+})
+
+function mergedPr(p, { base, merged = true }) {
+  const file = join(p.dir, 'merged-pr.json')
+  writeFileSync(file, JSON.stringify({ number: 9, state: 'closed', merged, base: { ref: base }, head: { crossRepository: false, sha: headOf(p), ref: 'feature' }, body: 'Closes #7', created_at: '2026-01-01T00:00:00Z' }))
+  return { REPAIR_PR: file }
+}
+const deadBase = /PR #9 merged into neilellis\/issue-63, which is not main, and HEAD [0-9a-f]{40} is not on origin\/main.*the work is not on main.*git rebase --onto origin\/main origin\/neilellis\/issue-63.*open one new PR to main.*Closes #7.*ndev flow repair --issue 7 --pr <new pr>/s
+
+test('status says that a PR merged into a dead base left the work off the default branch, and names the repair', () => {
+  const p = project()
+  const fake = services(p)
+  setRecord(p, { state: 'reviewing' })
+  const status = JSON.parse(output(flow(p, ['status'], { ...fake, ...mergedPr(p, { base: 'neilellis/issue-63' }) })))
+  assert.match(status.text, deadBase)
+})
+
+test('status stays quiet about a PR merged into another base when HEAD is already on the default branch', () => {
+  const p = project()
+  const fake = services(p)
+  setRecord(p, { state: 'reviewing' })
+  git(p.work, 'push', '-q', 'origin', 'feature:main')
+  const status = JSON.parse(output(flow(p, ['status'], { ...fake, ...mergedPr(p, { base: 'neilellis/issue-63' }) })))
+  assert.doesNotMatch(status.text, /is not on origin\/main/)
+})
+
+test('finished-review refuses to push or ready a merged PR, and names the repair for a dead base', () => {
+  const p = project()
+  const fake = services(p)
+  setRecord(p, { state: 'reviewing' })
+  refusedFinish(p, fake, deadBase, mergedPr(p, { base: 'neilellis/issue-63' }))
+  refusedFinish(p, fake, /PR #9 is already merged into main.*nothing to push or mark ready.*ndev flow done/s, mergedPr(p, { base: 'main' }))
+})
+
+test('done refuses a PR merged into a dead base instead of recording the work as merged', () => {
+  const p = project()
+  const fake = services(p)
+  setRecord(p, { state: 'finishing', remembered: 'x', hooks: { remember: { firedAt: 1, result: 'wiki' } } })
+  const refused = flow(p, ['done', '--message', 'Done'], { ...fake, ...mergedPr(p, { base: 'neilellis/issue-63' }) })
+  assert.equal(refused.status, 1, refused.stdout)
+  assert.match(refused.stderr, deadBase)
+  assert.equal(recordOf(p).state, 'finishing')
 })
 
 test('authorise-review refuses anything but the unreviewed full HEAD at the round limit in Orca', () => {

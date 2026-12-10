@@ -172,6 +172,35 @@ async function remoteJson(executable, argv, settings) {
   }
 }
 
+const VERDICT_PREFIX = 'ndev-review-verdict:'
+const REPORT_PAGES = 50
+const REPORT_LIMIT = 3000
+
+async function readReport(dispatch, settings) {
+  const messages = []
+  let cursor
+  for (let page = 0; page < REPORT_PAGES; page += 1) {
+    const { result } = await remoteJson('orca', ['orchestration', 'worker-read', '--dispatch', dispatch, '--source', 'transcript', ...(cursor ? ['--cursor', cursor] : []), '--json'], settings)
+    const read = result?.transcript
+    if (!Array.isArray(read?.messages)) throw new CliError(1, `Orca returned no transcript of ${dispatch}: ${JSON.stringify(result).slice(0, 300)}`)
+    messages.push(...read.messages)
+    if (!read.messages.length || !read.nextCursor || read.nextCursor === cursor) break
+    cursor = read.nextCursor
+  }
+  const texts = messages.filter(message => message.role === 'assistant').map(message => message.blocks.filter(block => block.type === 'text').map(block => String(block.text)).join('\n')).filter(Boolean)
+  const verdicts = texts.flatMap(text => text.split('\n')).map(line => line.trim()).filter(line => line.startsWith(VERDICT_PREFIX))
+  const last = texts.at(-1) ?? ''
+  return [...new Set([...verdicts, last.length > REPORT_LIMIT ? `${last.slice(0, REPORT_LIMIT)}...` : last])].filter(Boolean).join('\n')
+}
+
+async function reportOf(dispatch, settings) {
+  try {
+    return `Report of ${dispatch}:\n${await readReport(dispatch, settings) || '(the reviewer wrote no text)'}`
+  } catch (error) {
+    return `The report of ${dispatch} could not be read: ${error.message} Repair: run orca orchestration worker-read --dispatch ${dispatch} --source transcript.`
+  }
+}
+
 const readPr = (number, repoArgs, fields, settings) => remoteJson('gh', ['pr', 'view', String(number), ...repoArgs, '--json', fields], settings)
 
 function reached(record, wanted, startedAt) {
@@ -247,7 +276,9 @@ function makeCheck(kind, positional, shell, repair, context) {
         if (!ok || !result) throw new CliError(1, `Orca dispatch ${name}: ${error?.message || 'missing receipt'}.`)
         const status = result.state
         if (['lost', 'abandoned', 'failed'].includes(status)) throw new CliError(1, `Orca dispatch ${name} is ${status}.`, { details: result })
-        return { satisfied: ['completed', 'done', 'settled', 'succeeded', 'finished'].includes(status) || result.terminalState === 'released', status }
+        const satisfied = ['completed', 'done', 'settled', 'succeeded', 'finished'].includes(status) || result.terminalState === 'released'
+        const dispatch = name.replace(/^dispatch:/, '')
+        return { satisfied, status, ...(satisfied ? { detail: await reportOf(dispatch, settings) } : {}) }
       }
       const result = await attempt('orca', ['terminal', 'wait', '--terminal', name, '--for', 'exit', '--timeout-ms', String(settings.timeout), '--json'], settings)
       return { satisfied: result.exitCode === 0, ...result }
@@ -374,7 +405,7 @@ export async function runWait([kind, ...args]) {
     }
     signal.throwIfAborted()
     outcome = 'satisfied'
-    return { outcome, waitId: wait.id, attempts, last, text: `Wait for ${kind} completed.${last.detail ? ` ${last.detail}` : ''}` }
+    return { outcome, waitId: wait.id, attempts, last, text: `Wait for ${kind} completed.${last.detail ? `\n${last.detail}` : ''}` }
   } catch (failure) {
     const error = signal.aborted ? signal.reason : failure
     outcome = error.code === 4 ? 'cancelled' : error.code === 3 ? 'timeout' : 'failed'

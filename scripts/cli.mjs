@@ -199,7 +199,16 @@ const groups = {
 
 const standardFlags = ' [--help] [--json]'
 const flowTarget = '\nMost transitions accept --issue <n> or --pr <n> to select the workflow.'
-const waitFlags = '\nWait options: --issue <n>|--pr <n> --period <seconds> --attempts <n> --timeout <seconds>'
+const waitFlags = [
+  '',
+  'Wait options:',
+  '  --issue <n>|--pr <n>   the workflow that holds this wait; default: the only workflow in this worktree',
+  '  --timeout <seconds>    0.001 to 1200, default 1200; checks, branch-ci and command accept up to 21600, and checks and branch-ci default to 3600',
+  '  --period <seconds>     the pause between tries, default 5; command 30, issue and pr 300 (minimum 60), checks and branch-ci 60 (minimum 1); the minimum for the others is 0.001',
+  '  --attempts <n>         an integer from 1, the most tries before the wait stops; no limit by default',
+  'Exit codes: 0 the condition holds (satisfied); 1 the wait failed, for example a lost dispatch or a failed command; 2 invalid arguments; 3 timed out or out of attempts, so the condition may still come: run the same wait again; 4 cancelled by ndev flow unblock.',
+  'To wait longer than 1200 seconds for an agent, process, URL, state, PR or issue, run the same wait again each time it exits 3. A wait for an agent that finished prints the last report of its worker.',
+].join('\n')
 
 function help(group, command) {
   if (!group) {
