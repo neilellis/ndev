@@ -798,7 +798,7 @@ function refuseMergedPr(wf: Workflow, verb: string) {
   const n = wf.prs[0]
   if (!n || wf.direct || !readPr(wf, n).merged) return
   const shared = wf.pr ? `ndev flow off --pr ${n}, then ` : ''
-  throw new Fail(1, `ndev-flow ${verb}: PR #${n} is merged, so a commit pushed to ${wf.branch} reaches no review. Nothing changed. Repair: keep the unpushed commits and put them on a follow-up PR: git switch -c <follow-up-branch>, git push -u origin <follow-up-branch>, open a PR that says Closes #${wf.issue} (ndev project pr-new), then ${shared}ndev flow repair --issue ${wf.issue} --pr <new-pr>. Do not push the merged branch with plain git.`)
+  throw new Fail(1, `ndev-flow ${verb}: PR #${n} is merged, so a commit pushed to ${wf.branch} reaches no review. Nothing changed. Repair: keep the unpushed commits and put them on a follow-up PR: git switch -c <follow-up-branch>, git push -u origin <follow-up-branch>, open a PR that says Closes #${wf.issue} (ndev project pr-new), then ${shared}ndev flow repair --issue ${wf.issue} --pr <new-pr>. Do not push the merged branch with plain git. ndev flow skip <reason> and ndev flow goto <state> <reason> still move the workflow.`)
 }
 function checkpoint(wf: Workflow, config: Config, args: Args) {
   const message = need(args, 'message')
