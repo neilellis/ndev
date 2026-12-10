@@ -456,6 +456,17 @@ test('green checks cannot advance a PR whose GitHub head differs from local HEAD
   const live = JSON.parse(output(flow(p, ['finished-checks'], fake)))
   assert.equal(live.workflow.evidence.checks.sha, git(p.work, 'rev-parse', 'HEAD'))
 })
+test('finished-checks from finishing stays in finishing when smoke evidence exists for HEAD, and goes to smoke when it is for an older commit', () => {
+  const p = project()
+  const fake = services(p)
+  const head = git(p.work, 'rev-parse', 'HEAD')
+  setRecord(p, { state: 'finishing', changeTypes: ['docs'], evidence: { smoke: { sha: head, text: 'skipped by the human: no preview' } } })
+  const kept = JSON.parse(output(flow(p, ['finished-checks'], fake)))
+  assert.equal(kept.workflow.state, 'finishing')
+  assert.equal(kept.workflow.evidence.checks.sha, head)
+  setRecord(p, { state: 'finishing', evidence: { smoke: { sha: 'a'.repeat(40), text: 'old' } } })
+  assert.equal(JSON.parse(output(flow(p, ['finished-checks'], fake))).workflow.state, 'smoke')
+})
 test('ci guidance names the one ndev wait checks command, and never the shell helper', () => {
   const p = project()
   const fake = services(p)

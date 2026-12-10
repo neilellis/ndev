@@ -1220,7 +1220,7 @@ function finishedChecks(wf: Workflow, config: Config) {
   moveFor(wf, config, 'finishedChecks')
   const sha = headSha(wf.root)
   const checks = greenOrFail(wf, sha)
-  const smoke = needsSmoke(wf.mode as any, changedPaths(wf), checks.names, (wf.changeTypes ?? []) as any)
+  const smoke = needsSmoke(wf.mode as any, changedPaths(wf), checks.names, (wf.changeTypes ?? []) as any) && wf.evidence?.smoke?.sha !== sha
   const to = moveFor(wf, config, 'finishedChecks', { smoke })
   if (!standalone) {
     assertHead(wf, sha)
