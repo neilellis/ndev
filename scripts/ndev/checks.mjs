@@ -9,7 +9,8 @@ export function newestRuns(items) {
     const label = item.name || item.context
     if (!label) throw new CliError(1, `A check in the rollup has no name: ${JSON.stringify(item)}.`, { repair: 'Run gh pr checks <pr> and inspect the rollup.' })
     const key = `${item.workflowName ?? ''}\0${label}`
-    const started = item.startedAt || (item.status === 'COMPLETED' || item.state ? '' : '9999')
+    const known = item.startedAt && !item.startedAt.startsWith('0001-') ? item.startedAt : ''
+    const started = known || (item.status === 'COMPLETED' || item.state ? '' : '9999')
     const seen = latest.get(key)
     if (!seen || started >= seen.started) latest.set(key, { started, item, label })
   }
@@ -18,6 +19,7 @@ export function newestRuns(items) {
 
 function newest(items) {
   return newestRuns(items).map(({ item, label }) => ({
+    label,
     name: [item.workflowName, label].filter(Boolean).join('/'),
     conclusion: item.conclusion || item.state || item.status || '',
     running: item.__typename === 'StatusContext' || item.context ? waiting.has(item.state) : item.status !== 'COMPLETED',
@@ -25,25 +27,47 @@ function newest(items) {
   }))
 }
 
-export function settleChecks(number, pr) {
+export function settleChecks(number, pr, earlierNames = []) {
   if (typeof pr.headRefOid !== 'string' || !pr.headRefOid || !Array.isArray(pr.statusCheckRollup)) {
     throw new CliError(1, `PR #${number} has no head SHA or check rollup from gh: ${JSON.stringify(pr)}.`, { repair: 'Run gh auth status and retry.' })
   }
   const all = newest(pr.statusCheckRollup).sort((a, b) => a.name.localeCompare(b.name))
   const running = all.filter(check => check.running)
   const failed = all.filter(check => !check.running && !passing.has(check.conclusion))
-  const checks = all.map(({ running: unused, ...check }) => check)
+  const checks = all.map(({ running: unused, label: alsoUnused, ...check }) => check)
   const sha = pr.headRefOid
+  const short = sha.slice(0, 8)
   const list = items => items.map(check => `${check.name} (${check.conclusion})${check.url ? ` ${check.url}` : ''}`).join(', ')
-  if (!all.length) return { satisfied: false, pr: number, sha, checks, detail: `No check has started yet on ${sha.slice(0, 8)}.` }
-  if (running.length) return { satisfied: false, pr: number, sha, checks, detail: `Still running on ${sha.slice(0, 8)}: ${list(running)}.` }
+  const unsettled = detail => ({ satisfied: false, pr: number, sha, checks, detail })
+  if (running.length) return unsettled(`Still running on ${short}: ${list(running)}.`)
   if (failed.length) {
-    throw new CliError(1, `Checks failed on PR #${number} at ${sha.slice(0, 8)}: ${list(failed)}.`, {
+    throw new CliError(1, `Checks failed on PR #${number} at ${short}: ${list(failed)}.`, {
       repair: `Read each log URL, fix the failure, commit with ndev flow checkpoint, then run ndev wait checks ${number}.`,
       details: { pr: number, sha, checks },
     })
   }
-  return { satisfied: true, pr: number, sha, checks, detail: `Checks passed on ${sha.slice(0, 8)}: ${list(checks)}.` }
+  const registered = new Set(all.map(check => check.label))
+  const missing = [...new Set(earlierNames)].filter(name => !registered.has(name)).sort()
+  const ran = all.filter(check => check.conclusion !== 'SKIPPED')
+  const problem = !all.length ? `No check has started yet on ${short}.`
+    : !ran.length ? `Only skipped checks are on ${short}: ${list(all)}. Waiting for a check that ran.`
+      : missing.length ? `Checks that ran on an earlier commit have not started on ${short}: ${missing.join(', ')}. Stop the wait if the PR no longer runs them.`
+        : ''
+  if (problem && pr.mergeable === 'CONFLICTING') {
+    throw new CliError(1, `PR #${number} conflicts with its base, so GitHub started no workflow for its checks on ${short}. ${problem}`, {
+      repair: `Run ndev github merge-main --pr ${number}, resolve the conflicts, push, then run ndev wait checks ${number}.`,
+      details: { pr: number, sha, checks, missing },
+    })
+  }
+  if (problem) return unsettled(problem)
+  return { satisfied: true, pr: number, sha, checks, detail: `Checks passed on ${short}: ${list(checks)}.` }
+}
+
+export const earlierCheckNames = (sha, found) => {
+  if (!Array.isArray(found?.check_runs) || !Number.isInteger(found.total_count) || found.total_count > found.check_runs.length) {
+    throw new CliError(1, `gh api returned an unusable check-runs list for earlier commit ${sha}: ${JSON.stringify(found).slice(0, 300)}.`, { repair: 'Run gh auth status and retry.' })
+  }
+  return [...new Set(found.check_runs.filter(run => run.conclusion !== 'skipped').map(run => run.name))]
 }
 
 const newerRun = (a, b) => a.createdAt === b.createdAt ? a.databaseId > b.databaseId : a.createdAt > b.createdAt
