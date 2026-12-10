@@ -96,7 +96,7 @@ These commands write the record:
 - `ndev requirements author <REQ-NNNN> "<name>"...` replaces the list of authors. It refuses a record that is committed with an author: after that, the authors are fixed.
 - `ndev requirements deprecate <REQ-NNNN> --reason "<why>" --decided-by "<name>" [--by <REQ-NNNN>]` deprecates a record (see "Deprecation").
 - `ndev requirements sync [<REQ-NNNN>...]` writes the `source`, `issues` and `prs` fields from the Source text and the Trace. With no id, it writes each record whose fields are different.
-- `ndev requirements link` and `ndev requirements file` add to the Trace, and write `issues` and `prs`.
+- `ndev requirements link`, `ndev requirements file` and `ndev requirements decision` add to the Trace, and write `issues` and `prs`. When a `- PR:` or `- Issue:` line of the Trace is not a full URL (for example `- Issue: #91`), these commands and `sync` write nothing and name the lines. Rewrite each as a full URL, then run the command again.
 - `ndev requirements log <REQ-NNNN> "<what changed>"` adds an entry with the date of today to the Log.
 - `ndev requirements level <REQ-NNNN> soft|normal|hard` sets the level and adds a Log entry. `new` writes `normal`, and `new --level <level>` writes another level.
 - `ndev requirements type <REQ-NNNN> <type>` sets the type and adds a Log entry. `new` refuses a record with no `--type`.
