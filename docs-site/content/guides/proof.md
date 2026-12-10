@@ -22,7 +22,7 @@ After the install, do these steps:
 
 1. Set the `ANTHROPIC_API_KEY` secret: `gh secret set ANTHROPIC_API_KEY --repo <owner>/<repo>`.
 2. Commit the workflow and `.ndev.json` in one pull request.
-3. After the first run, add `ndev proof` as a required status check, in the repository settings under Rules.
+3. After the first run, add the check run `ndev proof` as a required status check, in the repository settings under Rules. Do not require the job `ndev proof run`. The job ends green when Proof skips the pull request, so its green is not a pass.
 
 ## The checks
 
@@ -86,7 +86,7 @@ Proof is on by default. These settings turn it off:
 | One check | Set the check to false, for example `"proof": { "checks": { "visual": false } }`. |
 | Proof on one pull request | Add the label `no-proof`. Set a different label with `"proof": { "label": "<name>" }`. |
 
-Proof reads these settings from the base branch, not from the pull request. A pull request cannot turn Proof off for itself. Proof also skips a draft pull request. A skipped run posts the `ndev proof` check as skipped, with the reason. A skipped check does not block the merge.
+Proof reads these settings from the base branch, not from the pull request. A pull request cannot turn Proof off for itself. Proof also skips a draft pull request. A skipped run posts the `ndev proof` check as skipped, with the reason. A skipped check does not block the merge. The job `ndev proof run` still ends green, and its job summary says that the run was skipped. Only the `ndev proof` check run holds the result.
 
 ## Cost
 

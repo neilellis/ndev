@@ -106,7 +106,7 @@ const standard = { 'src/util.js': 'function add(a, b) {\n  return a + b\n}\nexpo
 
 function proofRun({ base, root }, { args = ['--base', 'main'], mode = 'pass', env = {} } = {}) {
   const clean = { ...process.env }
-  for (const name of ['GITHUB_BASE_REF', 'GITHUB_EVENT_PATH', 'GITHUB_ACTIONS', 'NDEV_FLOW_GH', 'ANTHROPIC_API_KEY']) delete clean[name]
+  for (const name of ['GITHUB_BASE_REF', 'GITHUB_EVENT_PATH', 'GITHUB_ACTIONS', 'GITHUB_STEP_SUMMARY', 'NDEV_FLOW_GH', 'ANTHROPIC_API_KEY']) delete clean[name]
   const result = spawnSync(executable, ['proof', 'run', '--local', '--body', join(base, 'body.md'), '--out', join(base, 'out'), ...args, '--json'], {
     cwd: root, encoding: 'utf8', timeout: 120_000,
     env: { ...clean, NDEV_PROOF_AGENT: join(base, 'agent.mjs'), NDEV_PROOF_FAKE_LOG: join(base, 'agent.json'), NDEV_PROOF_FAKE_MODE: mode, ...env },
@@ -502,7 +502,7 @@ function rebased(t) {
 function prRun({ base, ci }, timeline, env = {}) {
   writeFileSync(join(base, 'timeline.json'), JSON.stringify({ data: { repository: { pullRequest: { timelineItems: { nodes: timeline } } } } }))
   const clean = { ...process.env }
-  for (const name of ['GITHUB_BASE_REF', 'GITHUB_EVENT_PATH', 'GITHUB_ACTIONS', 'ANTHROPIC_API_KEY']) delete clean[name]
+  for (const name of ['GITHUB_BASE_REF', 'GITHUB_EVENT_PATH', 'GITHUB_ACTIONS', 'GITHUB_STEP_SUMMARY', 'ANTHROPIC_API_KEY']) delete clean[name]
   const result = spawnSync(executable, ['proof', 'run', '--pr', '5', '--base', 'origin/main', '--out', join(base, 'out'), '--json'], {
     cwd: ci, encoding: 'utf8', timeout: 120_000,
     env: { ...clean, NDEV_FLOW_GH: join(base, 'gh.sh'), FAKE_GH_STATE: base, GITHUB_REPOSITORY: 'o/r', NDEV_PROOF_COMMENTER: 'bot', NDEV_PROOF_AGENT: join(base, 'no-agent'), ...env },
