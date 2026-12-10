@@ -228,6 +228,24 @@ const prOf = (wf: Workflow) => {
   if (!pr) throw new Fail(1, `ndev-flow: #${wf.issue} has no PR yet. Repair: run ndev-flow started --issue ${wf.issue}.`)
   return pr
 }
+function mergedPrProblem(wf: Workflow, pr: Pr): { problem: string; deadBase: boolean } | undefined {
+  if (!pr.merged) return undefined
+  const into = pr.base?.ref
+  if (!into) throw new Fail(1, `GitHub returned no base branch for the merged PR #${pr.number}: ${JSON.stringify(pr)}. Repair: inspect gh pr view ${pr.number} --repo ${wf.repo}.`)
+  const base = ghJson<{ default_branch: string }>(wf.root, wf.repo, ['default-branch']).default_branch
+  if (into === base) return { deadBase: false, problem: `PR #${pr.number} is already merged into ${base}, so there is nothing to push or mark ready. Repair: run ndev flow done --message "<summary>" --issue ${wf.issue}.` }
+  const fetched = git(wf.root, 'fetch', '--no-tags', 'origin', base)
+  if (fetched.status !== 0) throw new Fail(1, `git fetch origin ${base} exited ${fetched.status} in ${wf.root}: ${said(fetched)}. Repair: fix the remote, then run the command again.`)
+  const head = headSha(wf.root)
+  const reachable = git(wf.root, 'merge-base', '--is-ancestor', head, `origin/${base}`)
+  if (reachable.status === 0) return { deadBase: false, problem: `PR #${pr.number} is already merged into ${into}, and HEAD ${head} is on origin/${base}, so there is nothing to push or mark ready. Repair: run ndev flow done --message "<summary>" --issue ${wf.issue}.` }
+  if (reachable.status !== 1) throw new Fail(1, `git merge-base --is-ancestor ${head} origin/${base} exited ${reachable.status} in ${wf.root}: ${said(reachable)}.`)
+  return { deadBase: true, problem: `PR #${pr.number} merged into ${into}, which is not ${base}, and HEAD ${head} is not on origin/${base}: the work is not on ${base}. Repair: rebase it onto ${base} (git rebase --onto origin/${base} origin/${into}), push the branch, open one new PR to ${base} whose body holds Closes #${wf.issue} for each issue it carries, then run ndev flow repair --issue ${wf.issue} --pr <new pr> to bind the workflow to it.` }
+}
+function refuseMergedPr(wf: Workflow, pr: Pr) {
+  const found = mergedPrProblem(wf, pr)
+  if (found) throw new Fail(1, found.problem)
+}
 const prUrl = (wf: Workflow) => (wf.prs[0] ? `https://github.com/${wf.repo}/pull/${wf.prs[0]}` : '')
 
 function writeTemp(wf: Workflow, name: string, text: string): string {
@@ -494,8 +512,14 @@ function reviewRounds(wf: Workflow): number {
   if (!wf.exportReview) return 0
   return 1 + wf.history.filter(({ tool, from, to }) => tool === 'checkpoint' && from === 'reviewing' && to === 'reviewing').length
 }
-const authorisedRoute = standalone ? '' : ' For substantive findings, commit the fix, then run ndev flow authorise-review --head <full HEAD commit id> --reason "<why>" in Orca for one independent review of that commit.'
-const reviewLimitNotice = `The limit of ${MAX_REVIEW_ROUNDS} review rounds has been reached. No more reviews will start.${authorisedRoute} Use ndev-flow finishedReview --waive-review "<reason>" for nitpicks after checking the current diff, or report any substantive blocker.`
+const authoriseRun = (wf: Workflow) => `cd ${wf.root} && ndev flow authorise-review --head ${headSha(wf.root)} --reason "<why>" --issue ${wf.issue}`
+const atReviewLimit = (wf: Workflow) => wf.state === 'reviewing' && reviewRounds(wf) >= MAX_REVIEW_ROUNDS && wf.exportReview?.sha !== headSha(wf.root)
+function reviewLimitNotice(wf: Workflow): string {
+  const route = standalone ? '' : ` For substantive findings, commit the fix with ndev flow checkpoint, then run ${authoriseRun(wf)} in Orca for one independent review of that commit. Do not call blocked to ask for authorise-review: run it yourself and stay in reviewing.`
+  return `The limit of ${MAX_REVIEW_ROUNDS} review rounds has been reached. No more reviews will start.${route} Use ndev-flow finishedReview --waive-review "<reason>" for nitpicks after checking the current diff, or report any substantive blocker.`
+}
+const waitForReviewer = (wf: Workflow, dispatchId: string) => `ndev wait agent dispatch:${dispatchId} --issue ${wf.issue} --timeout 1200`
+const REVIEWER_WAIT_EXITS = 'On exit 0 the reviewer ended, and the wait prints its verdict line and findings. On exit 3 the wait timed out and the reviewer may still run: run the same wait again. On exit 1 the dispatch failed or was lost: read the message.'
 function readBranchTypes(wf: Workflow): { types: string[]; note?: string } {
   const range = wf.direct ? 'HEAD~1..HEAD' : `origin/${wf.base}...HEAD`
   const r = git(wf.root, 'diff', '--name-only', range)
@@ -554,7 +578,7 @@ function startReview(wf: Workflow): string[] {
   if (rounds >= MAX_REVIEW_ROUNDS) {
     wf.reviewRounds = rounds
     wf.deadcode = { sha, results: sweepDeadCode(wf) }
-    return [reviewLimitNotice, sweepText(wf.deadcode.results), scanLoweredBar(wf)]
+    return [reviewLimitNotice(wf), sweepText(wf.deadcode.results), scanLoweredBar(wf)]
   }
   const lowered = scanLoweredBar(wf)
   const branchTypes = readBranchTypes(wf)
@@ -567,21 +591,21 @@ function startReview(wf: Workflow): string[] {
     child.unref()
     return { ...entry, pid: child.pid }
   })
-  wf.reviewRounds = rounds + 1
   wf.exportReview = { sha, at: now(), runs }
   if (!standalone) {
     wf.hooks = { ...wf.hooks, review: { firedAt: now() }, remember: { firedAt: now() } }
     if (inOrca()) ensureReviewWorkers(wf)
   }
+  wf.reviewRounds = rounds + (wf.exportReview.runs.some((run: { pid?: number; dispatchId?: string; starting?: boolean }) => run.pid || run.dispatchId || run.starting) ? 1 : 0)
   wf.deadcode = { sha, results: sweepDeadCode(wf) }
   return [sweepText(wf.deadcode.results), lowered, branchTypes.note ?? '']
 }
 function reviewText(wf: Workflow): string {
   const waiver = 'For nitpicks, you can use ndev-flow finishedReview --waive-review "<reason>". The pre-ready checks still run.'
-  if (reviewRounds(wf) >= MAX_REVIEW_ROUNDS && wf.exportReview?.sha !== headSha(wf.root)) return reviewLimitNotice
+  if (reviewRounds(wf) >= MAX_REVIEW_ROUNDS && wf.exportReview?.sha !== headSha(wf.root)) return reviewLimitNotice(wf)
   const runs: { axis: string; brief: string; out: string; log: string; pid?: number; agentId?: string; answer?: string }[] = wf.exportReview?.runs ?? []
   if (!runs.length) return `ndev-flow started no review. ${waiver}`
-  if (!standalone && runs.some(r => 'dispatchId' in r)) return wf.exportReview.runs.map((r: {axis: string; dispatchId: string}) => `${r.axis} reviewer ${r.dispatchId}. Wait with ndev wait agent dispatch:${r.dispatchId} and read its report.`).join(' ') + ' ' + waiver
+  if (!standalone && runs.some(r => 'dispatchId' in r)) return wf.exportReview.runs.map((r: {axis: string; dispatchId: string}) => `${r.axis} reviewer ${r.dispatchId}. Wait with one blocking call: ${waitForReviewer(wf, r.dispatchId)}.`).join(' ') + ` ${REVIEWER_WAIT_EXITS} ${waiver}`
   if (!runs[0]!.pid) {
     const waiting = runs.filter(r => r.answer === undefined)
     const answers = runs.filter(r => r.answer !== undefined).map(r => `The ${r.axis === 'review' ? 'review' : `${r.axis} review`} by subagent ${r.agentId} has answered, and the record keeps it:\n${r.answer}\n`)
@@ -653,6 +677,7 @@ function rewrite(text: string, wf?: Workflow): string {
   const pr = wf?.prs?.[0] ?? '<pr>'
   return text
     .replace(/The plugin started [^:]+:[\s\S]*?because its answer comes to you\./, () => (wf ? reviewText(wf) : 'ndev-flow started the review.'))
+    .replace(/ If only the human can answer a question, call blocked\./, match => (wf && atReviewLimit(wf) ? '' : match))
     .replaceAll('The plugin ran the dead-code sweep', 'ndev-flow ran the dead-code sweep')
     .replaceAll('When the answer comes,', 'When the review ends,')
     .replace(/Do not run a wait helper: the workflow watches[^.]*\. If nothing else is open, end your turn\. When it prompts you,/, standalone ? `Nothing watches the checks for you in this harness. Wait for them with one blocking call: ${waitChecks(pr)}. It can return before the first check starts. ndev-flow finishedChecks reads the newest run of each check and says when to wait again. When it returns,` : `Wait for the checks with one blocking call: ${waitChecks(pr)}. It reads the newest run of each check, and exits 1 with the failed check and its log URL. When it returns,`)
@@ -1074,7 +1099,11 @@ function heldDispatches(wf: Workflow): ReviewRun[] {
 
 function checkAuthorisation(wf: Workflow, args: Args) {
   if (standalone) throw new Fail(1, `ndev-flow: authoriseReview needs the full ndev CLI inside Orca. The standalone export starts no Orca reviewer worker, so it cannot get a verdict that Orca returns for a worker. Repair: install ndev, then run ${authoriseCommand(wf, '<full HEAD commit id>')} in Orca.`)
-  if (wf.state !== 'reviewing') throw new Fail(1, `Issue #${wf.issue} is ${wf.state}, and authorise-review works only in state reviewing. Repair: run ndev flow status --issue ${wf.issue} and follow its next step.`)
+  if (wf.state !== 'reviewing' && !(wf.state === 'blocked' && wf.previous === 'reviewing')) {
+    const held = wf.state === 'blocked' ? `blocked (then ${wf.previous})` : wf.state
+    const repair = wf.state === 'blocked' ? `run ndev flow unblock --issue ${wf.issue} "<what changed>", then the same authorise-review again` : `run ndev flow status --issue ${wf.issue} and follow its next step`
+    throw new Fail(1, `Issue #${wf.issue} is ${held}, and authorise-review works only in state reviewing, or blocked then reviewing. Repair: ${repair}.`)
+  }
   const sha = need(args, 'head')
   const reason = need(args, 'reason')
   const head = headSha(wf.root)
@@ -1114,7 +1143,13 @@ function authoriseReview(wf: Workflow, config: Config, args: Args) {
   if (!resume) wf.exportReview = { sha, at: now(), runs: briefs }
   const at = now()
   wf.reviewAuthorisation = { sha, reason, at }
-  wf.history.push({ at, tool: 'authoriseReview', from: wf.state, to: wf.state })
+  const from = wf.state
+  if (from === 'blocked') {
+    delete wf.blocked
+    delete wf.previous
+    wf.state = 'reviewing'
+  }
+  wf.history.push({ at, tool: 'authoriseReview', from, to: wf.state })
   save(wf)
   ensureReviewWorkers(wf)
   const target = wf.prs[0] || wf.issue
@@ -1131,7 +1166,7 @@ function authoriseReview(wf: Workflow, config: Config, args: Args) {
   ].filter(Boolean).join('\n'))
   wf.reviewAuthorisation.audited = true
   save(wf)
-  return report(wf, config, [`Authorised one review of ${sha} and recorded it on #${target}.`, warning ? `Warning: ${warning}` : '', branchTypes.note ?? '', lowered])
+  return report(wf, config, [`Authorised one review of ${sha} and recorded it on #${target}.`, from === 'blocked' ? 'Unblocked the issue: authorise-review ended the block, and the workflow is in reviewing again.' : '', warning ? `Warning: ${warning}` : '', branchTypes.note ?? '', lowered])
 }
 
 function requireApprovals(wf: Workflow, sha: string): string {
@@ -1162,12 +1197,13 @@ function finishedReview(wf: Workflow, config: Config, args: Args) {
   const review = waived ? `Independent review waived: ${need(args, 'waive-review')}` : need(args, 'review')
   const fields = { review, deadcode: need(args, 'deadcode'), remembered: need(args, 'remembered') }
   const to = moveFor(wf, config, 'finishedReview')
+  if (!standalone && !wf.direct) refuseMergedPr(wf, readPr(wf, prOf(wf)))
   const reviewed = headSha(wf.root)
   const authorised = !waived && wf.reviewAuthorisation?.sha === reviewed
   const approval = authorised ? requireApprovals(wf, reviewed) : ''
   if (!waived && !authorised && wf.exportReview?.sha !== reviewed && (wf.exportReview?.sha || reviewRounds(wf) >= MAX_REVIEW_ROUNDS)) {
     if (!standalone && wf.reviewAuthorisation) throw new Fail(1, `The limit of ${MAX_REVIEW_ROUNDS} review rounds has been reached. The authorisation covers ${wf.reviewAuthorisation.sha}, but HEAD is ${reviewed}, and it covers one commit only. Repair: run ${authoriseCommand(wf, reviewed)} in Orca, or use ndev-flow finishedReview --waive-review "<reason>" for nitpicks.`)
-    if (reviewRounds(wf) >= MAX_REVIEW_ROUNDS) throw new Fail(1, reviewLimitNotice)
+    if (reviewRounds(wf) >= MAX_REVIEW_ROUNDS) throw new Fail(1, reviewLimitNotice(wf))
     if (!standalone) throw new Fail(1, `Review covers ${wf.exportReview.sha}, but HEAD is ${reviewed}. Review the current commit before recording evidence or give a reason with --waive-review.`)
   }
   if (!waived && !authorised && !standalone && wf.exportReview?.runs?.some((r: Record<string, unknown>) => r.dispatchId || r.starting)) {
@@ -1325,7 +1361,12 @@ function done(wf: Workflow, config: Config, args: Args) {
   const message = need(args, 'message')
   const extra: Record<string, unknown> = {}
   const noChange = BEFORE_REVIEW.includes(wf.state as any)
-  if (MERGEABLE_BEFORE_DONE.includes(wf.state as any) && wf.prs[0]) extra.prMerged = !!readPr(wf, wf.prs[0]).merged
+  if (MERGEABLE_BEFORE_DONE.includes(wf.state as any) && wf.prs[0]) {
+    const pr = readPr(wf, wf.prs[0])
+    const found = !standalone && !wf.direct ? mergedPrProblem(wf, pr) : undefined
+    if (found?.deadBase) throw new Fail(1, found.problem)
+    extra.prMerged = !!pr.merged
+  }
   if (noChange) {
     const issue = ghJson<{ state: string }>(wf.root, wf.repo, ['issue-read', String(wf.issue)])
     extra.noChange = issue.state === 'closed' && changedPaths(wf).length === 0
@@ -1340,6 +1381,8 @@ function done(wf: Workflow, config: Config, args: Args) {
   if (!noChange && !extra.prMerged && n && !wf.direct) {
     const sha = headSha(wf.root)
     const pr = readPr(wf, n)
+    const found = !standalone ? mergedPrProblem(wf, pr) : undefined
+    if (found?.deadBase) throw new Fail(1, found.problem)
     if (pr.merged) extra.prMerged = true
     else {
       const { problems, feedback } = doneProblems(wf, sha, pr)
@@ -2230,6 +2273,15 @@ function dispatchFlow(argv: string[], options: { json?: boolean }) {
   return result
 }
 
+function mergedPrNote(wf: Workflow): string | undefined {
+  try {
+    const found = mergedPrProblem(wf, readPr(wf, wf.prs[0]!))
+    return found?.deadBase ? found.problem : undefined
+  } catch (error) {
+    if (!(error instanceof Fail)) throw error
+    return `PR #${wf.prs[0]} could not be checked for a merge into a dead base: ${error.message}`
+  }
+}
 function statusReport(wf: Workflow, config: Config, bound: { root: string; issue: number; session: string } | undefined, here: string) {
   const id = session()
   const watcher = hooksCli!.watcherStatus(here, id)
@@ -2238,6 +2290,8 @@ function statusReport(wf: Workflow, config: Config, bound: { root: string; issue
     (watcher.running ? `Watcher: running as PID ${watcher.pid} for session ${id}.` : `Watcher: not running for session ${id}.${watcher.startError ? ` Its last start failed: ${watcher.startError}` : ''}`)
       + (watcher.lastNotice ? ` Last notice at ${new Date(watcher.lastNotice.at).toISOString()} (${watcher.lastNotice.requestId ? `Orca request ${watcher.lastNotice.requestId}` : 'Orca returned no request id'}): ${watcher.lastNotice.message}` : ' It has sent no notice.'),
   ]
+  const merged = standalone || wf.direct || wf.off || !wf.prs[0] || !['reviewing', 'ci', 'smoke', 'finishing', 'revising', 'done'].includes(wf.state) ? undefined : mergedPrNote(wf)
+  if (merged) notes.push(merged)
   return { ...report(wf, config, notes), binding: bound ? { session: bound.session, issue: bound.issue, root: bound.root } : null, watcher }
 }
 
