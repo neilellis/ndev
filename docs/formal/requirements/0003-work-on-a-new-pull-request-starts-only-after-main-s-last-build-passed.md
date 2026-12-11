@@ -12,8 +12,10 @@ author:
   - neilellis
 decided_by: ""
 verification: unassigned
-issues: []
-prs: []
+issues:
+  - 373
+prs:
+  - 374
 ---
 
 ## Statement
@@ -37,6 +39,9 @@ A cancelled, skipped or unfinished run does not decide the state of its workflow
 > This check is not something to be done on the local machine
 
 ## Trace
+
+- PR: https://github.com/neilellis/ndev/pull/374
+- Issue: https://github.com/neilellis/ndev/issues/373
 
 ## Notes
 
