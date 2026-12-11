@@ -170,6 +170,7 @@ pr-edit) cp "$4" "$PR_BODY" ;;
 feedback) [ -z "$FEEDBACK" ] || cat "$FEEDBACK" ;;
 comment|subissues|pr-ready) echo '{"ok":true}' ;;
 commit-checks) if [ -n "$MOVE_DURING_CHECKS" ]; then git commit --allow-empty -qm 'New head while reading checks'; git push -q origin HEAD:feature; fi; echo '{"check_runs":[{"name":"ci","status":"completed","conclusion":"success"}],"statuses":[]}' ;;
+branch-runs) if [ -n "$BRANCH_RUNS_FAIL" ]; then echo "$BRANCH_RUNS_FAIL" >&2; exit 41; fi; if [ -n "$BRANCH_RUNS" ]; then cat "$BRANCH_RUNS"; else echo '{"id":1,"workflow_id":1,"name":"ci","event":"push","status":"completed","conclusion":"success","head_sha":"abc","url":"https://github.com/test/project/actions/runs/1","created_at":"2026-12-10T00:00:00Z"}'; fi ;;
 *) echo "Unsupported gh command $*" >&2; exit 22 ;;
 esac
 `)
@@ -413,6 +414,74 @@ test('the code review checks the base North Star without copying it into reviewe
     assert.match(dispatched, /origin\/main:NORTH_STAR\.md/)
     assert.doesNotMatch(dispatched, /Fixture statement kept out/)
   }
+})
+test('flow start reads the last build of main from GitHub and puts a red main first, with a subagent to fix it', () => {
+  const p = project()
+  const fake = services(p)
+  rmSync(p.file)
+  git(p.work, 'switch', '-q', 'main')
+  const checks = join(p.work, 'scripts/ndev/workflow')
+  mkdirSync(checks, { recursive: true })
+  for (const name of ['fast-checks', 'pre-commit-check', 'pre-push-check', 'pre-ready-check']) writeFileSync(join(checks, name + '.sh'), 'exit 0\n')
+  git(p.work, 'add', 'scripts')
+  git(p.work, 'commit', '-qm', 'Install workflow checks')
+  git(p.work, 'push', '-q', 'origin', 'main')
+  const runs = join(p.dir, 'runs.jsonl')
+  const at = (id, workflow, name, event, status, conclusion, created) => JSON.stringify({ id, workflow_id: workflow, name, event, status, conclusion, head_sha: 'f00dfeed', url: `https://github.com/test/project/actions/runs/${id}`, created_at: created })
+  writeFileSync(runs, [
+    at(60, 1, 'ndev checks', 'push', 'in_progress', null, '2026-12-11T10:00:00Z'),
+    at(59, 1, 'ndev checks', 'push', 'completed', 'cancelled', '2026-12-11T09:00:00Z'),
+    at(58, 2, 'Deploy docs', 'push', 'completed', 'success', '2026-12-11T08:00:00Z'),
+    at(57, 1, 'ndev checks', 'push', 'completed', 'failure', '2026-12-11T07:00:00Z'),
+    at(56, 3, 'Nightly', 'schedule', 'completed', 'failure', '2026-12-10T02:00:00Z'),
+    at(55, 3, 'Nightly', 'schedule', 'completed', 'success', '2026-12-09T02:00:00Z'),
+    at(54, 4, 'PR checks', 'pull_request', 'completed', 'failure', '2026-12-11T06:00:00Z'),
+  ].join('\n') + '\n')
+  const args = ['start', '7', '--short-name', 'test-claim']
+  const red = JSON.parse(output(flow(p, args, { ...fake, BRANCH_RUNS: runs })))
+  assert.match(red.root, /7-test-claim$/)
+  assert.ok(existsSync(join(red.root, '.neil-dev.issue-7.json')))
+  const first = red.text.split('\n')[0]
+  assert.match(first, /^The last build of main failed/)
+  assert.match(red.text, /ndev checks.*actions\/runs\/57/)
+  assert.match(red.text, /Nightly.*actions\/runs\/56/)
+  assert.doesNotMatch(red.text, /runs\/58|runs\/54|PR checks/)
+  assert.match(red.text, /newer run.*actions\/runs\/60/)
+  assert.match(red.text, /before any other work/i)
+  assert.match(red.text, /subagent/)
+  assert.match(red.next, /^Fix main before any other work/)
+  assert.match(red.next, /subagent/)
+  const runReads = () => readFileSync(fake.GH_LOG, 'utf8').split('\n').filter(line => line.startsWith('branch-runs'))
+  assert.deepEqual(runReads(), ['branch-runs main'])
+  const resumed = JSON.parse(output(flow(p, args, { ...fake, BRANCH_RUNS: runs })))
+  assert.equal(resumed.root, red.root)
+  assert.equal(runReads().length, 1)
+})
+test('flow start says a green main passed, and an unreadable main is unknown, never green', () => {
+  const start = extra => {
+    const p = project()
+    const fake = services(p)
+    rmSync(p.file)
+    const checks = join(p.work, 'scripts/ndev/workflow')
+    mkdirSync(checks, { recursive: true })
+    for (const name of ['fast-checks', 'pre-commit-check', 'pre-push-check', 'pre-ready-check']) writeFileSync(join(checks, name + '.sh'), 'exit 0\n')
+    return JSON.parse(output(flow(p, ['start', '7', '--short-name', 'test-claim'], { ...fake, ...extra(p) })))
+  }
+  const green = start(() => ({}))
+  assert.match(green.text.split('\n')[0], /^The last build of main passed: ci\.$/)
+  assert.doesNotMatch(green.text, /before any other work|subagent/)
+  assert.doesNotMatch(green.next, /Fix main/)
+  const unread = start(() => ({ BRANCH_RUNS_FAIL: 'API rate limit exceeded' }))
+  assert.match(unread.text.split('\n')[0], /^The last build of main is unknown: .*API rate limit exceeded/)
+  assert.doesNotMatch(unread.text, /passed/)
+  assert.match(unread.text, /github\.com\/test\/project\/actions\?query=branch%3Amain/)
+  const unfinished = start(p => {
+    const runs = join(p.dir, 'runs.jsonl')
+    writeFileSync(runs, JSON.stringify({ id: 9, workflow_id: 1, name: 'ci', event: 'push', status: 'queued', conclusion: null, head_sha: 'abc', url: 'https://github.com/test/project/actions/runs/9', created_at: '2026-12-11T00:00:00Z' }) + '\n')
+    return { BRANCH_RUNS: runs }
+  })
+  assert.match(unfinished.text.split('\n')[0], /^The last build of main is unknown: no run on main has finished/)
+  assert.doesNotMatch(unfinished.text, /passed/)
 })
 test('starting from the base uses the Orca worktree receipt and defers the draft PR', () => {
   const p = project()
@@ -1621,6 +1690,7 @@ test('hotfix files its issue in its own worktree with a deferred draft PR and le
   assert.equal(logged(fake.GH_LOG, 'issue-new').length, 1)
   assert.equal(readFileSync(fake.ORCA_LOG, 'utf8').match(/worktree create/g).length, 1)
   assert.equal(answer(cli(p, ['status'], fake)).issue, 7)
+  assert.equal(readFileSync(fake.GH_LOG, 'utf8').split('\n').filter(line => line.startsWith('branch-runs')).length, 0)
 })
 
 test('hotfix in a straw_man project files the issue and commits directly on the base without a worktree or PR', () => {
@@ -1661,6 +1731,8 @@ test('create files one issue and starts it with the requested mode', () => {
   assert.equal(made.workflow.mode, 'heavy')
   assert.equal(JSON.parse(readFileSync(join(made.root, '.neil-dev.issue-40.json'), 'utf8')).workflow.mode, 'heavy')
   assert.equal(logged(fake.GH_LOG, 'issue-new').length, 1)
+  assert.equal(readFileSync(fake.GH_LOG, 'utf8').split('\n').filter(line => line.startsWith('branch-runs')).length, 1)
+  assert.match(made.text, /^The last build of main passed: ci\./)
 })
 
 test('an interview refuses an answer to a round it no longer holds and advances only when it finishes', () => {

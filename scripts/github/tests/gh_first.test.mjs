@@ -422,6 +422,21 @@ test('view-json gives the gh shape for a PR, an issue and the open list, and has
   assert.match(bad.err, /pr-read/)
 })
 
+test('branch-runs reads the runs of a branch in one call, with the same shape through gh and REST', () => {
+  const ghRun = { databaseId: 7, workflowDatabaseId: 3, workflowName: 'ndev checks', event: 'push', status: 'completed', conclusion: 'failure', headSha: 'abc', url: 'https://github.com/o/r/actions/runs/7', createdAt: '2026-12-10T18:21:26Z' }
+  const pending = { ...ghRun, databaseId: 8, status: 'in_progress', conclusion: '' }
+  const viaGh = ghsh(['branch-runs', 'main'], [{ match: 'run list', out: JSON.stringify([pending, ghRun]) }])
+  assert.equal(viaGh.code, 0, viaGh.err)
+  assert.equal(viaGh.calls.length, 1)
+  assert.ok(viaGh.calls[0].startsWith('run list --repo o/r --branch main --limit 100 --json '), viaGh.calls[0])
+  const restRun = { id: 7, workflow_id: 3, name: 'ndev checks', event: 'push', status: 'completed', conclusion: 'failure', head_sha: 'abc', html_url: 'https://github.com/o/r/actions/runs/7', created_at: '2026-12-10T18:21:26Z', node_id: 'x' }
+  const rest = ghsh(['branch-runs', 'main'], [{ match: 'run list', err: LIMITED, exit: 1 }, { match: 'actions/runs', out: JSON.stringify({ workflow_runs: [{ ...restRun, id: 8, status: 'in_progress', conclusion: null }, restRun] }) }])
+  assert.equal(rest.code, 0, rest.err)
+  assert.deepEqual(rest.lines.map(line => JSON.parse(line)), viaGh.lines.map(line => JSON.parse(line)))
+  assert.deepEqual(JSON.parse(viaGh.lines[0]).conclusion, null)
+  assert.ok(rest.calls[1].includes('branch=main'), rest.calls[1])
+})
+
 test('run-status, pr-diff, pr-commit-dates and pr-reopen answer through gh, and through REST when gh fails', () => {
   assert.deepEqual(json(ghsh(['run-status', '55'], [{ match: 'run view 55', out: '{"status":"completed"}' }])), { status: 'completed' })
   const runRest = ghsh(['run-status', '55'], [{ match: 'run view', err: 'x', exit: 1 }, { match: 'actions/runs/55', out: '{"status":"queued","id":1}' }])

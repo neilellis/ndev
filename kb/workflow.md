@@ -8,6 +8,16 @@
 
 To read this guide in a session, type `/flow guide`. A terminal shows the diagrams below as Mermaid source. A Markdown viewer draws them.
 
+## Start on a green base
+
+When `ndev flow start` or `ndev flow create` starts a new issue, it asks GitHub for the last build of the base branch (REQ-0003). It builds nothing on your machine. For each workflow that ran on a push, a schedule or a manual run, the newest finished run decides. A cancelled or skipped run does not count, and a run that has not finished does not count. One call reads all the runs, with no polling. A resumed issue and a hotfix skip this read.
+
+- **Failed:** the answer starts with each failed run and its URL. The next step says to fix the base before any other work. It suggests a subagent in its own worktree: the subagent starts with `ndev flow hotfix fix-main-build`, and its PR makes the base green. Then `ndev wait branch-ci <base>` holds the agent until the base is green. When the issue is itself the fix for the base, the agent goes on with it.
+- **Unknown:** GitHub did not answer, or no run has finished. The start reports the state as unknown, links the Actions page of the base and never calls it green.
+- **Passed:** the start lists the workflows that passed, and goes on as before.
+
+A failed base does not stop the start (REQ-0002): the start still claims the worktree and records the workflow.
+
 ## Repair an existing PR association
 
 Before resuming an existing PR, use `ndev flow start <issue> --pr <pr>`. It follows the same validation as `ndev flow repair --issue <issue> --pr <pr>` and opens no duplicate PR. After repair, `start --pr` follows the normal resume path. A confirmed conflict reopens an already repaired `done` workflow as `revising`. Unknown mergeability keeps that finished workflow in `done`.

@@ -42,6 +42,8 @@ A cancelled, skipped or unfinished run does not decide the state of its workflow
 
 - PR: https://github.com/neilellis/ndev/pull/374
 - Issue: https://github.com/neilellis/ndev/issues/373
+- File: scripts/export/flow/cli.ts
+- File: scripts/github/gh.sh
 
 ## Notes
 
