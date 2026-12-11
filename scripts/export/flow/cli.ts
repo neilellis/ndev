@@ -2075,29 +2075,37 @@ function publicStart(root: string, config: Config, args: Args, hotfix: boolean) 
 function checkSlug(slug: string) {
   if (!/^[a-z0-9]+(-[a-z0-9]+){1,4}$/.test(slug) || slug.length > 40) throw new Fail(2, `Invalid short name "${slug}". Use two to five lower-case words joined by hyphens, up to 40 characters.`)
 }
-type BranchRun = { id: number; workflow_id: number; name: string; event: string; status: string; conclusion: string | null; head_sha: string; url: string; created_at: string }
-const BUILD_EVENTS = new Set(['push', 'schedule', 'workflow_dispatch'])
+type BranchRun = { id: number; workflow_id: number; name: string; event: string; status: string; conclusion: string | null; head_sha: string; url: string; created_at: string; active: boolean }
+const BUILD_EVENTS = ['push', 'schedule', 'workflow_dispatch']
+const RUN_WINDOW = 100
 const UNDECIDED = new Set(['cancelled', 'skipped', 'neutral', 'stale'])
 const FAILED = new Set(['failure', 'timed_out', 'startup_failure', 'action_required'])
 function baseBuild(root: string, repo: string, base: string, issue: number): { lines: string[]; first?: string } {
   const actions = `https://github.com/${repo}/actions?query=branch%3A${encodeURIComponent(base)}`
   const unknown = (why: string) => ({ lines: [`The last build of ${base} is unknown: ${why}. Do not take ${base} as green: look at ${actions} before you build on it.`] })
   let runs: BranchRun[]
-  try { runs = ghRun(root, repo, ['branch-runs', base]).split('\n').filter(Boolean).map(line => JSON.parse(line)) }
+  try { runs = ghRun(root, repo, ['branch-runs', base, ...BUILD_EVENTS.flatMap(event => ['--event', event])]).split('\n').filter(Boolean).map(line => JSON.parse(line)) }
   catch (error) { return unknown(`GitHub could not be read: ${(error as Error).message.slice(0, 300)}`) }
+  const crowded = BUILD_EVENTS.filter(event => runs.filter(r => r.event === event).length >= RUN_WINDOW)
   const workflows = new Map<number, BranchRun[]>()
-  for (const run of runs.filter(r => BUILD_EVENTS.has(r.event)).sort((a, b) => b.created_at.localeCompare(a.created_at))) workflows.set(run.workflow_id, [...workflows.get(run.workflow_id) ?? [], run])
+  for (const run of runs.filter(r => r.active && BUILD_EVENTS.includes(r.event)).sort((a, b) => b.created_at.localeCompare(a.created_at))) workflows.set(run.workflow_id, [...workflows.get(run.workflow_id) ?? [], run])
   const decided = [...workflows.values()].flatMap(list => {
     const last = list.find(r => r.status === 'completed' && r.conclusion && !UNDECIDED.has(r.conclusion))
     return last ? [{ last, newest: list[0]! }] : []
   })
-  if (!decided.length) return unknown(`no run on ${base} has finished`)
   const failed = decided.filter(w => FAILED.has(w.last.conclusion!))
-  if (!failed.length) return { lines: [`The last build of ${base} passed: ${decided.map(w => w.last.name).join(', ')}.`] }
+  if (!failed.length) {
+    if (!decided.length) return unknown(`no run on ${base} has finished`)
+    const names = decided.map(w => w.last.name).join(', ')
+    if (crowded.length) return unknown(`the newest ${RUN_WINDOW} ${crowded.join(' and ')} runs passed (${names}), but they can hide an older workflow`)
+    return { lines: [`The last build of ${base} passed: ${names}.`] }
+  }
   const named = failed.map(({ last, newest }) => `${last.name} (${last.conclusion} at ${last.head_sha.slice(0, 7)}): ${last.url}${newest.status !== 'completed' ? `; a newer run is ${newest.status.replace('_', ' ')}: ${newest.url}` : ''}`)
+  const sha = failed.map(w => w.last).sort((a, b) => b.created_at.localeCompare(a.created_at))[0]!.head_sha.slice(0, 7).toLowerCase()
+  const hotfix = `fix-${/^[a-z0-9]+$/.test(base) ? base : 'base'}-${/^[0-9a-f]{7}$/.test(sha) ? sha : 'build'}`
   return {
     lines: [`The last build of ${base} failed: ${named.join('; ')}.`],
-    first: `Fix ${base} before any other work on #${issue}. Give the fix to a subagent in its own worktree: it starts with ${FLOW} hotfix fix-main-build --description-file <file that names each failed run>, and opens the PR that makes ${base} green. Then hold with ndev wait branch-ci ${base} until ${base} is green. If #${issue} is itself the fix for ${base}, go on with it.`,
+    first: `Fix ${base} before any other work on #${issue}. If an open issue or PR already fixes it, start no other: hold with ndev wait pr <n> merged. Otherwise give the fix to a subagent in its own worktree. It starts with exactly ${FLOW} hotfix ${hotfix}, so that agents in this clone share one issue, and opens the PR that makes ${base} green. Hold with ndev wait pr <n> merged, then check the new runs at ${actions}. If #${issue} is itself the fix for ${base}, go on with it.`,
   }
 }
 function leadWith<T extends { text: string; next?: string; notes?: string[] }>(result: T, build: { lines: string[]; first?: string }): T {

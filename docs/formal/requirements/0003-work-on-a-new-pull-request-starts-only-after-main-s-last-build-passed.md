@@ -25,7 +25,7 @@ When `ndev flow start` or `ndev flow create` starts work on a new issue, it read
 
 ## Explanation
 
-A cancelled, skipped or unfinished run does not decide the state of its workflow; the newest run that did finish decides it. The check reads GitHub once per start, with no polling. A failure stays a guide: the start still claims the worktree and records the workflow (REQ-0002), and the agent can give the fix of the base branch to a subagent while it waits.
+A cancelled, skipped or unfinished run does not decide the state of its workflow; the newest run that did finish decides it. A deleted or disabled workflow is no longer a workflow of the base, so its old runs do not count. The check reads the newest 100 runs of each event once per start, with no polling. When 100 runs of one event all passed, an older workflow can hide behind them, so the state is unknown, not green. A failure stays a guide: the start still claims the worktree and records the workflow (REQ-0002), and the agent can give the fix of the base branch to a subagent while it waits. Agents that start in parallel get the same hotfix command, so that they do not open one fix each.
 
 ## Source text
 

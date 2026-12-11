@@ -170,7 +170,7 @@ pr-edit) cp "$4" "$PR_BODY" ;;
 feedback) [ -z "$FEEDBACK" ] || cat "$FEEDBACK" ;;
 comment|subissues|pr-ready) echo '{"ok":true}' ;;
 commit-checks) if [ -n "$MOVE_DURING_CHECKS" ]; then git commit --allow-empty -qm 'New head while reading checks'; git push -q origin HEAD:feature; fi; echo '{"check_runs":[{"name":"ci","status":"completed","conclusion":"success"}],"statuses":[]}' ;;
-branch-runs) if [ -n "$BRANCH_RUNS_FAIL" ]; then echo "$BRANCH_RUNS_FAIL" >&2; exit 41; fi; if [ -n "$BRANCH_RUNS" ]; then cat "$BRANCH_RUNS"; else echo '{"id":1,"workflow_id":1,"name":"ci","event":"push","status":"completed","conclusion":"success","head_sha":"abc","url":"https://github.com/test/project/actions/runs/1","created_at":"2026-12-10T00:00:00Z"}'; fi ;;
+branch-runs) if [ -n "$BRANCH_RUNS_FAIL" ]; then echo "$BRANCH_RUNS_FAIL" >&2; exit 41; fi; if [ -n "$BRANCH_RUNS" ]; then cat "$BRANCH_RUNS"; else echo '{"id":1,"workflow_id":1,"name":"ci","event":"push","status":"completed","conclusion":"success","head_sha":"abc","url":"https://github.com/test/project/actions/runs/1","created_at":"2026-12-10T00:00:00Z","active":true}'; fi ;;
 *) echo "Unsupported gh command $*" >&2; exit 22 ;;
 esac
 `)
@@ -427,7 +427,7 @@ test('flow start reads the last build of main from GitHub and puts a red main fi
   git(p.work, 'commit', '-qm', 'Install workflow checks')
   git(p.work, 'push', '-q', 'origin', 'main')
   const runs = join(p.dir, 'runs.jsonl')
-  const at = (id, workflow, name, event, status, conclusion, created) => JSON.stringify({ id, workflow_id: workflow, name, event, status, conclusion, head_sha: 'f00dfeed', url: `https://github.com/test/project/actions/runs/${id}`, created_at: created })
+  const at = (id, workflow, name, event, status, conclusion, created, active = true) => JSON.stringify({ id, workflow_id: workflow, name, event, status, conclusion, head_sha: 'f00dfeed', url: `https://github.com/test/project/actions/runs/${id}`, created_at: created, active })
   writeFileSync(runs, [
     at(60, 1, 'ndev checks', 'push', 'in_progress', null, '2026-12-11T10:00:00Z'),
     at(59, 1, 'ndev checks', 'push', 'completed', 'cancelled', '2026-12-11T09:00:00Z'),
@@ -436,6 +436,7 @@ test('flow start reads the last build of main from GitHub and puts a red main fi
     at(56, 3, 'Nightly', 'schedule', 'completed', 'failure', '2026-12-10T02:00:00Z'),
     at(55, 3, 'Nightly', 'schedule', 'completed', 'success', '2026-12-09T02:00:00Z'),
     at(54, 4, 'PR checks', 'pull_request', 'completed', 'failure', '2026-12-11T06:00:00Z'),
+    at(53, 5, 'Deleted CI', 'push', 'completed', 'failure', '2026-12-11T05:00:00Z', false),
   ].join('\n') + '\n')
   const args = ['start', '7', '--short-name', 'test-claim']
   const red = JSON.parse(output(flow(p, args, { ...fake, BRANCH_RUNS: runs })))
@@ -445,14 +446,17 @@ test('flow start reads the last build of main from GitHub and puts a red main fi
   assert.match(first, /^The last build of main failed/)
   assert.match(red.text, /ndev checks.*actions\/runs\/57/)
   assert.match(red.text, /Nightly.*actions\/runs\/56/)
-  assert.doesNotMatch(red.text, /runs\/58|runs\/54|PR checks/)
+  assert.doesNotMatch(red.text, /runs\/58|runs\/54|PR checks|runs\/53|Deleted CI/)
   assert.match(red.text, /newer run.*actions\/runs\/60/)
   assert.match(red.text, /before any other work/i)
   assert.match(red.text, /subagent/)
   assert.match(red.next, /^Fix main before any other work/)
   assert.match(red.next, /subagent/)
+  assert.match(red.next, /already fixes it, start no other/)
+  assert.match(red.next, /exactly ndev flow hotfix fix-main-f00dfee\b/)
+  assert.doesNotMatch(red.next, /branch-ci/)
   const runReads = () => readFileSync(fake.GH_LOG, 'utf8').split('\n').filter(line => line.startsWith('branch-runs'))
-  assert.deepEqual(runReads(), ['branch-runs main'])
+  assert.deepEqual(runReads(), ['branch-runs main --event push --event schedule --event workflow_dispatch'])
   const resumed = JSON.parse(output(flow(p, args, { ...fake, BRANCH_RUNS: runs })))
   assert.equal(resumed.root, red.root)
   assert.equal(runReads().length, 1)
@@ -482,6 +486,12 @@ test('flow start says a green main passed, and an unreadable main is unknown, ne
   })
   assert.match(unfinished.text.split('\n')[0], /^The last build of main is unknown: no run on main has finished/)
   assert.doesNotMatch(unfinished.text, /passed/)
+  const crowded = start(p => {
+    const runs = join(p.dir, 'runs.jsonl')
+    writeFileSync(runs, Array.from({ length: 100 }, (_, i) => JSON.stringify({ id: 1000 - i, workflow_id: 1, name: 'ci', event: 'push', status: 'completed', conclusion: 'success', head_sha: 'abc', url: `https://github.com/test/project/actions/runs/${1000 - i}`, created_at: new Date(Date.UTC(2026, 11, 11) - i * 60000).toISOString(), active: true })).join('\n') + '\n')
+    return { BRANCH_RUNS: runs }
+  })
+  assert.match(crowded.text.split('\n')[0], /^The last build of main is unknown: the newest 100 push runs passed \(ci\), but they can hide an older workflow/)
 })
 test('starting from the base uses the Orca worktree receipt and defers the draft PR', () => {
   const p = project()
