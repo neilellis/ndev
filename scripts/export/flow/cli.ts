@@ -2181,8 +2181,7 @@ function dispatchFlow(argv: string[], options: { json?: boolean }) {
   if (config.workflow === false && command !== 'on') throw new Fail(1, `Workflow is off in ${root}. Run ndev flow on --project.`)
   if (wf.off && command !== 'on' && command !== 'off') throw new Fail(1, `Workflow of #${wf.issue} is off: ${wf.off.reason}. Run ndev flow on.`)
   const elsewhere = ownedElsewhere(wf)
-  const human = command === 'skip' || command === 'on' && !args.reason
-
+  const human = command === 'on' || command === 'mode' || command === 'steering' && !args.reason
   if (elsewhere && command !== 'unblock' && !human) throw new Fail(1, elsewhere)
   if ((args.mode || wf.mode) === 'hack' && (args.steering || wf.steering) === 'auto') throw new Fail(2, 'Hack mode cannot use auto steering.')
   if (command === 'goto') refuseUnchanged(wf, 'state', gotoState(args))
