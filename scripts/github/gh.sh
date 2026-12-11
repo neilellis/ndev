@@ -32,6 +32,7 @@
 #   gh.sh view-json pr|issue <n|branch|url> --fields <f>   # gh's own shape for fields REST lacks. No REST route
 #   gh.sh view-json pr --open [--limit <n>] --fields <f>    # one line per open PR, gh's shape. No REST route
 #   gh.sh run-status <run id>                          # {status} of an Actions run
+#   gh.sh branch-runs <branch> [--event <e>]...        # the newest 100 Actions runs on a branch for each event, newest first: {id,workflow_id,name,event,status,conclusion,head_sha,url,created_at,active} per line; active is false for a deleted or disabled workflow
 #   gh.sh pr-diff <n>                                  # the diff of a PR
 #   gh.sh pr-commit-dates <n>                          # one committer date per line
 #   gh.sh pr-search <query> [--limit <n>]              # PRs of any state: {number,title,state,merged,created_at,merged_at,url,user,body}
@@ -396,7 +397,7 @@ rest_states() { GH api --paginate "repos/$REPO/issues?state=all&per_page=100" --
 
 cmd="${1:-help}"; shift || true
 case "$cmd" in
-  repo|default-branch|issue-read|pr-read|issue-states|pr-list|pr-rows|commit-checks|feedback|me|repo-read|pr-commit-messages|issue-search|view-json|run-status|pr-diff|pr-commit-dates|pr-search|project-list|milestones|issues-by-milestone|labelled|unpushed|help|-h|--help) ;;
+  repo|default-branch|issue-read|pr-read|issue-states|pr-list|pr-rows|commit-checks|feedback|me|repo-read|pr-commit-messages|issue-search|view-json|run-status|branch-runs|pr-diff|pr-commit-dates|pr-search|project-list|milestones|issues-by-milestone|labelled|unpushed|help|-h|--help) ;;
   *) if gh_resolve_repo 2>/dev/null; then rm -rf "$(cache_dir)"; trap 'rm -rf "$(cache_dir)"' EXIT; fi ;;
 esac
 case "$cmd" in
@@ -678,6 +679,35 @@ case "$cmd" in
     n="${1:?run id required}"
     rest_run() { GH api "repos/$REPO/actions/runs/$n" | jq -c '{status}'; }
     gh_first "read run $n of $REPO" '{status}' rest_run run view "$n" --repo "$REPO" --json status
+    ;;
+
+  branch-runs)
+    need_repo
+    b="${1:?branch required}"; shift
+    events=()
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --event) events+=("${2:?--event needs an event name}"); shift 2 ;;
+        *) die "usage: gh.sh branch-runs <branch> [--event <event>]..." ;;
+      esac
+    done
+    [ "${#events[@]}" -gt 0 ] || events=("")
+    rest_workflows() { GH api --paginate "repos/$REPO/actions/workflows?per_page=100" --jq '.workflows[] | {id, state}'; }
+    workflows="$(gh_first "list the workflows of $REPO" '.[] | {id, state}' rest_workflows workflow list --repo "$REPO" --all --limit 500 --json id,state)" || exit $?
+    active="$(jq -sc '[.[] | select(.state == "active") | .id]' <<<"$workflows")"
+    runs=""
+    for ev in "${events[@]}"; do
+      rest_runs() {
+        local query=(-f "branch=$b" -f per_page=100 -f exclude_pull_requests=true)
+        [ -z "$ev" ] || query+=(-f "event=$ev")
+        GH api -X GET "repos/$REPO/actions/runs" "${query[@]}" | jq -c '.workflow_runs[] | {id, workflow_id, name, event, status, conclusion, head_sha, url: .html_url, created_at}'
+      }
+      args=(run list --repo "$REPO" --branch "$b" --limit 100 --json databaseId,workflowDatabaseId,workflowName,event,status,conclusion,headSha,url,createdAt)
+      [ -z "$ev" ] || args+=(--event "$ev")
+      got="$(gh_first "read the ${ev:+$ev }Actions runs on $b of $REPO" '.[] | {id: .databaseId, workflow_id: .workflowDatabaseId, name: .workflowName, event, status, conclusion: (if .conclusion == "" then null else .conclusion end), head_sha: .headSha, url, created_at: .createdAt}' rest_runs "${args[@]}")" || exit $?
+      runs+="$got"$'\n'
+    done
+    jq -c --argjson active "$active" '. + {active: (.workflow_id as $w | any($active[]; . == $w))}' <<<"$runs"
     ;;
 
   pr-diff)

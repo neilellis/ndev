@@ -8,6 +8,16 @@
 
 To read this guide in a session, type `/flow guide`. A terminal shows the diagrams below as Mermaid source. A Markdown viewer draws them.
 
+## Start on a green base
+
+When `ndev flow start` or `ndev flow create` starts a new issue, it asks GitHub for the last build of the base branch (REQ-0003). It builds nothing on your machine. For each active workflow that ran on a push, a schedule or a manual run, the newest finished run decides. A cancelled or skipped run does not count, and a run that has not finished does not count. A deleted or disabled workflow does not count. One read for each of the three events gets the newest 100 runs, with no polling. A resumed issue and a hotfix skip this read.
+
+- **Failed:** the answer starts with each failed run and its URL. The next step says to fix the base before any other work. When an open issue or PR already fixes the base, the agent starts no other and holds with `ndev wait pr <n> merged`. Otherwise it gives the fix to a subagent in its own worktree. The subagent starts with the exact command in the answer, `ndev flow hotfix fix-<base>-<sha>`, where the sha is the commit of the newest failed run. Agents in the same clone that run it share one issue. When the fix PR merges, the agent checks the new runs on the Actions page. When the issue is itself the fix for the base, the agent goes on with it.
+- **Unknown:** GitHub did not answer, or no run has finished, or 100 runs of one event passed and can hide an older workflow. The start reports the state as unknown, links the Actions page of the base and never calls it green.
+- **Passed:** the start lists the workflows that passed, and goes on as before.
+
+A failed base does not stop the start (REQ-0002): the start still claims the worktree and records the workflow.
+
 ## Repair an existing PR association
 
 Before resuming an existing PR, use `ndev flow start <issue> --pr <pr>`. It follows the same validation as `ndev flow repair --issue <issue> --pr <pr>` and opens no duplicate PR. After repair, `start --pr` follows the normal resume path. A confirmed conflict reopens an already repaired `done` workflow as `revising`. Unknown mergeability keeps that finished workflow in `done`.
