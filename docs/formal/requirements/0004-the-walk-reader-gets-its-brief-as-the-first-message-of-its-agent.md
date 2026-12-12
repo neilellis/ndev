@@ -1,5 +1,5 @@
 ---
-id: REQ-0003
+id: REQ-0004
 title: The Walk reader gets its brief as the first message of its agent
 status: Proposed
 origin: implied
