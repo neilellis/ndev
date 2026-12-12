@@ -754,6 +754,26 @@ test('a reader that works before ndev records its launch gets the reader fence, 
   assert.doesNotMatch(answers.source, /earlier attempt/)
 })
 
+test('after a lost launch reply the reader is told its launch is not recorded, and the replay tells the owner to restart a stopped reader', async t => {
+  const walk = await fixture(t)
+  const bridge = walk.options.orca
+  let lost = true
+  walk.options.orca = async args => {
+    if (args[0] === 'agent' && lost) {
+      lost = false
+      throw Object.assign(Error('Orca disconnected'), { details: { receipt: { error: { data: { operationId: 'launch-1' } } } } })
+    }
+    return bridge(args)
+  }
+  await assert.rejects(walk.run('start', 'docs/intro.md'), /Orca disconnected/)
+  walk.role('reader1')
+  await assert.rejects(walk.run('done', 'Read the page'), /launch.*not recorded yet/i)
+  walk.role('owner')
+  const replayed = await walk.run('start', 'docs/intro.md')
+  assert.equal(replayed.run.agentId, 'term_reader1')
+  assert.match(replayed.text, /ndev walk-doc restart/)
+})
+
 test('start replays a pending brief that the previous release left under its start key', async t => {
   const walk = await fixture(t)
   const { run } = await walk.run('start', 'docs/intro.md')

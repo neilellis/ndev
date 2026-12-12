@@ -136,8 +136,15 @@ async function identity(context) {
   return { terminal, session, runtime }
 }
 
+const REPLAYED_LAUNCH = 'Orca replayed the lost launch of the reader. If the reader has stopped, run ndev walk-doc restart.'
+
 function admit(verb, walk, caller) {
   if (READER_VERBS.has(verb)) {
+    if (walk.stage === 'launching reader') {
+      throw new CliError(5, `The launch of the Walk reader for run ${walk.runId} is not recorded yet, so the ${verb} command cannot be admitted.`, {
+        repair: 'Wait for the owner to replay the launch with ndev walk-doc start, then run the command again.',
+      })
+    }
     if (walk.agentId !== caller.terminal || walk.owner.runtime !== caller.runtime || !text(caller.session)) {
       throw new CliError(2, `The ${verb} command belongs to the current Walk reader for run ${walk.runId}.`)
     }
@@ -471,7 +478,7 @@ async function start(context, args) {
       return await publish(context, await deliver(context, saved, key, saved.delivery.recipient, saved.delivery.message), { open: values.open })
     }
     if (exact && saved.launchKey === key) {
-      return await publish(context, await spawnReader(context, saved, config, key), { open: values.open })
+      return await publish(context, await spawnReader(context, saved, config, key), { open: values.open, message: REPLAYED_LAUNCH })
     }
     throw new CliError(5, `Walk ${saved.runId} is still ${saved.phase}.`, { repair: 'ndev walk-doc status or ndev walk-doc stop' })
   }
@@ -677,7 +684,7 @@ export async function runWalkDoc([verb, ...args], options = {}) {
       const outcome = walk.delivery && verb !== 'stop'
         ? { walk: await deliver(context, walk, key, walk.delivery.recipient, walk.delivery.message) }
         : walk.stage === 'launching reader' && verb !== 'stop'
-        ? { walk: await spawnReader(context, walk, config, key) }
+        ? { walk: await spawnReader(context, walk, config, key), message: REPLAYED_LAUNCH }
         : await change(context, verb, walk, input, config, key)
       return await publish(context, outcome.walk, { message: outcome.message })
     } catch (error) {
