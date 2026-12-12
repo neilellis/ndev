@@ -27,6 +27,8 @@ const READER_ATTEST_MS = 30_000
 const DELIVERED_BRIEFS = new Set(['handed-to-terminal', 'journaled'])
 const COPY_PENDING = new Set(['queued', 'retry', 'preparing', 'launching', 'running'])
 const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex')
+const startKey = runId => hash(['start', runId])
+const restartReplaces = walk => !walk.delivery.requestId || walk.delivery.key === startKey(walk.runId)
 const usage = (verb, detail) => new CliError(2, detail, { repair: `ndev walk-doc ${verb} --help` })
 const text = value => typeof value === 'string' && value.trim().length > 0
 const record = value => Boolean(value && typeof value === 'object' && !Array.isArray(value))
@@ -374,9 +376,9 @@ async function deliver(context, walk, key, recipient, message) {
   const pending = walk.delivery
   if (pending && (pending.key !== key || !pending.requestId)) {
     throw new CliError(5, `Walk ${walk.runId} has an unresolved delivery to ${pending.recipient}.`, {
-      repair: pending.requestId
-        ? 'Inspect the destination terminal and Orca’s message receipt before retrying.'
-        : 'Inspect the destination terminal, then run ndev walk-doc restart from the owner to replace the reader.',
+      repair: restartReplaces(walk)
+        ? 'Inspect the destination terminal, then run ndev walk-doc restart from the owner to replace the reader.'
+        : 'Inspect the destination terminal and Orca’s message receipt before retrying.',
       details: { requestId: pending.requestId },
     })
   }
@@ -472,11 +474,8 @@ async function start(context, args) {
   const { target, allowedPaths } = await localTarget(context, config, supplied)
   if (saved && saved.phase !== 'finished') {
     admit('start', saved, owner)
-    const key = hash(['start', saved.runId])
+    const key = startKey(saved.runId)
     const exact = saved.target === target && saved.persona === (values.persona ?? config.persona) && saved.reRecord === Boolean(values['re-record'])
-    if (exact && saved.delivery?.key === key) {
-      return await publish(context, await deliver(context, saved, key, saved.delivery.recipient, saved.delivery.message), { open: values.open })
-    }
     if (exact && saved.launchKey === key) {
       return await publish(context, await spawnReader(context, saved, config, key), { open: values.open, message: REPLAYED_LAUNCH })
     }
@@ -496,7 +495,7 @@ async function start(context, args) {
   const initialized = { ...walk, schemaVersion: VERSION, worktreeId: context.worktreeId, owner, server }
   save(context, initialized)
   try {
-    return await publish(context, await spawnReader(context, initialized, config, hash(['start', runId])), { open: values.open })
+    return await publish(context, await spawnReader(context, initialized, config, startKey(runId)), { open: values.open })
   } catch (error) {
     await publish(context, verifiedRun(context))
     throw error
@@ -678,7 +677,7 @@ export async function runWalkDoc([verb, ...args], options = {}) {
     }
     if (READER_VERBS.has(verb) && walk.readerSession === null) walk = save(context, { ...walk, readerSession: caller.session })
     const key = hash([verb, input, caller.session])
-    if (verb === 'restart' && walk.delivery && !walk.delivery.requestId) walk = { ...walk, delivery: null }
+    if (verb === 'restart' && walk.delivery && restartReplaces(walk)) walk = { ...walk, delivery: null }
     const { config } = await loadConfig(context)
     try {
       const outcome = walk.delivery && verb !== 'stop'

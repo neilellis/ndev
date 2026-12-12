@@ -774,7 +774,7 @@ test('after a lost launch reply the reader is told its launch is not recorded, a
   assert.match(replayed.text, /ndev walk-doc restart/)
 })
 
-test('start replays a pending brief that the previous release left under its start key', async t => {
+test('a brief that the previous release left pending is never typed again, and restart replaces the reader', async t => {
   const walk = await fixture(t)
   const { run } = await walk.run('start', 'docs/intro.md')
   const state = join(walk.options.env.XDG_STATE_HOME, 'ndev', 'walk-doc')
@@ -782,9 +782,13 @@ test('start replays a pending brief that the previous release left under its sta
   const saved = JSON.parse(await readFile(record, 'utf8'))
   saved.delivery = { key: createHash('sha256').update(JSON.stringify(['start', run.runId])).digest('hex'), recipient: 'term_reader1', message: 'Old brief', requestId: 'brief-1' }
   await writeFile(record, JSON.stringify(saved))
-  const replayed = await walk.run('start', 'docs/intro.md')
-  assert.equal(replayed.run.delivery, null)
-  assert.deepEqual(walk.effects.at(-1).args.slice(-2), ['--retry-request', 'brief-1'])
+  await assert.rejects(walk.run('start', 'docs/intro.md'), /still walking/)
+  await assert.rejects(walk.run('ask', 'What page opened?'), error => /unresolved delivery/.test(error.message) && /walk-doc restart/.test(error.repair))
+  assert.deepEqual(walk.effects.filter(effect => effect.kind === 'terminal send'), [])
+  const restarted = await walk.run('restart', 'Read it again')
+  assert.equal(restarted.run.agentId, 'term_reader2')
+  assert.equal(restarted.run.delivery, null)
+  assert.deepEqual(walk.effects.filter(effect => effect.kind === 'terminal send'), [])
 })
 
 async function serving(t, script) {
