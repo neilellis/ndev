@@ -1,0 +1,18 @@
+{
+  "requirement": "REQ-0004",
+  "checks": [
+    {
+      "name": "the brief goes with the launch and is never typed",
+      "run": [
+        "node",
+        "--test",
+        "--test-name-pattern=brief",
+        "tests/ndev-walk-doc.test.mjs"
+      ],
+      "files": [
+        "tests/ndev-walk-doc.test.mjs"
+      ],
+      "proof": "^ℹ pass [1-9]\\d*$"
+    }
+  ]
+}
