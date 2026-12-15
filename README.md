@@ -223,6 +223,8 @@ npm test
 
 `npm test` runs every tracked `*.test.mjs` file except those listed in `scripts/test/exceptions.json`. Set `NDEV_TEST_NATIVE_HARNESSES=1` to include native install trials when Claude Code, Codex, opencode and Antigravity are installed. Install tests use temporary homes.
 
+The `test` job in [.github/workflows/ndev.yml](.github/workflows/ndev.yml) runs `npm test` in three shards on three runners at once, with Node's `--test-shard`. Each tracked test file runs in exactly one shard. To run one shard here, use `npm test -- --test-shard=2/3`.
+
 Run the formal Quint checks (`typecheck`, model links and simulation tests):
 
 ```sh

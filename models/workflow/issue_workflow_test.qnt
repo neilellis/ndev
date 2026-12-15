@@ -56,6 +56,19 @@ module light_test {
 
   run lightCodeWaitsForBaseCheckTest = lightAutoStart.then(checkpointWith(true, false).fail())
 
+  run lightCheckpointWhileBlockedKeepsTheBlockTest =
+    lightAutoStart
+      .then(finishedInterview)
+      .then(agentHolds("blocked"))
+      .expect(wf.state == "blocked" and wf.previous == "developing")
+      .then(checkpointWith(true, false))
+      .expect(wf.state == "blocked" and wf.previous == "developing" and pr.life == "open" and not(branch.unpushed))
+      .then(humanUnblock)
+      .expect(wf.state == "developing")
+
+  run lightBlockedBeforeBaseCheckRefusesCheckpointTest =
+    lightAutoStart.then(agentHolds("blocked")).then(checkpointWith(true, false).fail())
+
   run lightAutoSkipsInterviewTest =
     lightAutoStart
       .then(finishedInterview)
@@ -250,6 +263,16 @@ module heavy_test {
       .then(humanUnblock)
       .expect(wf.state == "developing" and wf.baseChecked)
 
+  run heavyPlanSignOffRefusesCheckpointTest =
+    initWith("small_project", "interactive")
+      .then(startedWith(false, false, false, false))
+      .then(askRound(true))
+      .then(chatAnswersWith(true))
+      .then(leaveInterview)
+      .then(finishedPlan)
+      .expect(wPlanSignOff)
+      .then(checkpointWith(true, false).fail())
+
   run heavyReopenAfterSignedOffPlanDevelopsTest =
     initWith("small_project", "interactive")
       .then(startedWith(false, false, false, false))
@@ -332,6 +355,20 @@ module hack_test {
       .then(finishedSmoke)
       .then(doneReady)
       .expect(wf.state == "done" and pr.life == "open")
+
+  run smokeEvidenceForHeadKeepsFinishingTest =
+    hackStart
+      .then(checkpointWith(true, false))
+      .then(finishedHacking)
+      .then(finishedDevelopmentWith(false))
+      .then(finishedReview)
+      .then(ciEndsWith("green"))
+      .then(finishedChecksWith(false))
+      .expect(wf.state == "smoke")
+      .then(finishedSmoke)
+      .expect(wf.state == "finishing" and wf.smokeEv == "head")
+      .then(finishedChecksWith(true))
+      .expect(wf.state == "finishing")
 
   run hackRefusesAutoTest = hackStart.then(setAuto.fail())
 
