@@ -21,7 +21,7 @@ prs:
 
 ## Statement
 
-When `ndev flow start` or `ndev flow create` starts work on a new issue, it reads from GitHub the result of the last build on the base branch: the newest completed run of each workflow that ran on a push, a schedule or a manual dispatch. It runs no build or check on the local machine for this. When a run failed, the answer says so first, names each failed run with its URL, and tells the agent to fix the base branch before any other work, and suggests a subagent for that fix. When GitHub cannot be read, or no run has finished, the answer says that the state is unknown and never reports it as green. A green base branch starts as before.
+When `ndev flow start` (without `--pr`) or `ndev flow create` starts work on a new issue, it reads from GitHub the result of the last build on the base branch: the newest completed run of each active workflow within the newest 100 runs of each event (`push`, `schedule`, or `workflow_dispatch`). It runs no build or check on the local machine for this. When a run failed, the answer says so first, names each failed run with its URL, and tells the agent to fix the base branch before any other work, and suggests a subagent for that fix. When GitHub cannot be read, no run has finished, or 100 runs of an event all passed (so an older workflow can hide behind them), the answer says that the state is unknown and never reports it as green. A green base branch starts as before.
 
 ## Explanation
 

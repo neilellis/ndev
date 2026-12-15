@@ -2158,7 +2158,7 @@ function issueFromDescription(root: string, repo: string, args: Args) {
 }
 
 function withWayOn(command: string | undefined, error: Fail) {
-  const movesState = /^(finished[-A-Z]|checkpoint$|done$|interview$|add-?[mM]igration$|revisit$|push-?[dD]raft$)/
+  const movesState = /^(finished[-A-Z]|checkpoint$|done$|interview$|add-?[mM]igration$|revisit$|push-?[dD]raft$|authorise-?[rR]eview$)/
   if (error.code !== 1 || !command || !movesState.test(command) || /ndev[- ]flow skip/.test(`${error.message} ${error.repair ?? ''}`)) return
   if (error.repair) error.repair = `${error.repair} ${moveOn()}`
   else error.message = `${error.message} ${moveOn()}`
