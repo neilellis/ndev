@@ -1,0 +1,17 @@
+{
+  "requirement": "REQ-0005",
+  "checks": [
+    {
+      "name": "requirements trace link preservation tests",
+      "run": [
+        "node",
+        "--test",
+        "scripts/requirements/tests/requirements.test.mjs"
+      ],
+      "files": [
+        "scripts/requirements/tests/requirements.test.mjs"
+      ],
+      "proof": "^ℹ pass [1-9]\\d*$"
+    }
+  ]
+}

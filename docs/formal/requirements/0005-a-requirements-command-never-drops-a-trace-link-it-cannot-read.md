@@ -1,5 +1,5 @@
 ---
-id: REQ-0003
+id: REQ-0005
 title: A requirements command never drops a trace link it cannot read
 status: Proposed
 origin: explicit
