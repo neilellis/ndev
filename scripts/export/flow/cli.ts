@@ -834,7 +834,7 @@ function started(root: string, config: Config, args: Args) {
   return report(wf, config, [`Issue #${issue}: ${info.title}`, ...notes])
 }
 
-function refuseMergedPr(wf: Workflow, verb: string) {
+function refuseMergedPrCommit(wf: Workflow, verb: string) {
   const n = wf.prs[0]
   if (!n || wf.direct || !readPr(wf, n).merged) return
   const shared = wf.pr ? `ndev flow off --pr ${n}, then ` : ''
@@ -857,7 +857,7 @@ function checkpoint(wf: Workflow, config: Config, args: Args) {
   const branch = gitOk(wf.root, 'branch', '--show-current')
   const localBranch = wf.localBranch || wf.branch
   if (branch !== localBranch || (branch === wf.base && !wf.direct)) throw new Fail(1, `Checkpoint for #${wf.issue} expects ${localBranch}, found ${branch || 'detached HEAD'} (base ${wf.base}). Repair: git switch ${localBranch}.`)
-  refuseMergedPr(wf, 'checkpoint')
+  refuseMergedPrCommit(wf, 'checkpoint')
   const op = wf.op?.tool === 'checkpoint' ? wf.op : { id: opId(wf, 'checkpoint'), tool: 'checkpoint' }
   wf.op = op
   save(wf)
