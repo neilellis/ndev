@@ -90,15 +90,6 @@ test('an agent goto needs a reason', t => {
   assert.equal(held.state().state, 'developing')
 })
 
-test('a skip before the draft PR opens queues the move reason for when the PR opens', t => {
-  const held = fixture(t, { state: 'interviewing', prs: [], prTitle: 'Fix the thing' })
-  const r = held.flow('skip', 'requirements already clear')
-  assert.equal(r.status, 0, r.stdout + r.stderr)
-  assert.equal(held.state().state, 'developing')
-  assert.equal(held.state().pendingMoves?.length, 1)
-  assert.match(held.state().pendingMoves[0], /skip "interviewing".*requirements already clear/)
-})
-
 test('one issue cannot goto past development alone while its PR carries another', t => {
   const held = fixture(t, { state: 'developing' })
   writeFileSync(join(held.root, '.neil-dev.issue-13.json'), JSON.stringify({ version: 1, issue: 13, rounds: [], workflow: { issue: 13, root: held.root, repo: 'o/r', base: 'main', branch: 'b', prs: [5], evidence: {}, history: [], followUps: [], migrations: [], attempts: 0, nudges: { count: 0 }, rev: 1, mode: 'light', steering: 'interactive', state: 'developing' } }))
@@ -107,15 +98,6 @@ test('one issue cannot goto past development alone while its PR carries another'
   assert.match(r.stderr, /also carries #13/)
   assert.match(r.stderr, /ndev flow goto/)
   assert.equal(held.state().state, 'developing')
-})
-
-test('a skip before the draft PR opens queues the move reason for when the PR opens', t => {
-  const held = fixture(t, { state: 'interviewing', prs: [], prTitle: 'Fix the thing' })
-  const r = held.flow('skip', 'requirements already clear')
-  assert.equal(r.status, 0, r.stdout + r.stderr)
-  assert.equal(held.state().state, 'developing')
-  assert.equal(held.state().pendingMoves?.length, 1)
-  assert.match(held.state().pendingMoves[0], /skip "interviewing".*requirements already clear/)
 })
 
 for (const [state, args] of [['ci', ['finished-interview']], ['developing', ['interview']], ['blocked', ['add-migration', 'add_col']], ['developing', ['authorise-review', '--head', 'abc1234', '--reason', 'extra']]]) {
@@ -136,15 +118,6 @@ test('done before the review is refused, and the refusal names skip and goto', t
   assert.match(r.stderr, /ndev flow skip/)
   assert.match(r.stderr, /ndev flow goto/)
   assert.equal(held.state().state, 'developing')
-})
-
-test('a skip before the draft PR opens queues the move reason for when the PR opens', t => {
-  const held = fixture(t, { state: 'interviewing', prs: [], prTitle: 'Fix the thing' })
-  const r = held.flow('skip', 'requirements already clear')
-  assert.equal(r.status, 0, r.stdout + r.stderr)
-  assert.equal(held.state().state, 'developing')
-  assert.equal(held.state().pendingMoves?.length, 1)
-  assert.match(held.state().pendingMoves[0], /skip "interviewing".*requirements already clear/)
 })
 
 test('checkpoint before the base check is refused, and the refusal names skip and goto', t => {
