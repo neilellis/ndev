@@ -109,7 +109,7 @@ test('in developing, checkpoint refuses to commit or push to the branch of a mer
   expect(r.isError).toBe(true)
   expect(r.text).toContain('PR #12 is merged')
   expect(r.text).toContain('with its issue closed, call done')
-  expect(r.text).toContain('/flow goto reviewing')
+  expect(r.text).toContain('call goto reviewing with the reason')
   expect(w.commits.length).toBe(0)
   expect(w.pushes.length).toBe(0)
   expect(w.state()?.state).toBe('developing')
@@ -136,17 +136,29 @@ test('in developed, checkpoint refuses for a merged PR and names the goto, becau
   const r = await tool($, 'checkpoint', { message: 'more', files: ['a.ts'] })
   expect(r.isError).toBe(true)
   expect(r.text).toContain('PR #12 is merged')
-  expect(r.text).toContain('Repair: ask the human to run /flow goto reviewing, then call done')
+  expect(r.text).toContain('Repair: call goto reviewing with the reason, then call done')
   expect(w.commits.length).toBe(0)
   expect(w.state()?.state).toBe('developed')
 })
 
-test('in blocked, checkpoint refuses for its state before it reads the PR', async ($, on) => {
-  const w = engine(on, { wf: { state: 'blocked', previous: 'developing' } as never, pr: MERGED_PR })
+test('in blocked from a state with no commit, checkpoint refuses for that state before it reads the PR', async ($, on) => {
+  const w = engine(on, { wf: { state: 'blocked', previous: 'planning' } as never, pr: MERGED_PR })
   await start($, w)
   w.s.dirty = [' M a.ts']
   const r = await tool($, 'checkpoint', { message: 'more', files: ['a.ts'] })
   expect(r.isError).toBe(true)
+  expect(r.text).toContain('"planning"')
   expect(r.text).not.toContain('PR #12 is merged')
   expect(w.commits.length).toBe(0)
+})
+
+test('in blocked from developing, checkpoint refuses a merged PR as developing does, and the block stays', async ($, on) => {
+  const w = engine(on, { wf: { state: 'blocked', previous: 'developing', baseChecked: true } as never, pr: MERGED_PR })
+  await start($, w)
+  w.s.dirty = [' M a.ts']
+  const r = await tool($, 'checkpoint', { message: 'more', files: ['a.ts'] })
+  expect(r.isError).toBe(true)
+  expect(r.text).toContain('PR #12 is merged')
+  expect(w.commits.length).toBe(0)
+  expect(w.state()?.state).toBe('blocked')
 })

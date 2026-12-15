@@ -22,7 +22,7 @@ After the install, do these steps:
 
 1. Set the `ANTHROPIC_API_KEY` secret: `gh secret set ANTHROPIC_API_KEY --repo <owner>/<repo>`.
 2. Commit the workflow and `.ndev.json` in one pull request.
-3. After the first run, add `ndev proof` as a required status check, in the repository settings under Rules.
+3. After the first run, add the check run `ndev proof` as a required status check, in the repository settings under Rules. Do not require the job `ndev proof run`. The job ends green when Proof skips the pull request, so its green is not a pass.
 
 ## The checks
 
@@ -39,6 +39,21 @@ After the install, do these steps:
 A check that fails fails Proof. A check that the plan runs and that then gets no result also fails Proof. A check that the plan skips does not fail Proof. The comment gives the reason for each skip.
 
 The visual check starts only the dev servers whose `cwd` holds a changed UI file. A server with no `cwd` serves the whole repository. Proof reads the servers from `.ndev.json` on the base branch and in the pull request. When the base names a server, Proof chooses it by the `cwd` on the base. When the pull request removes the server of a changed UI file, the visual check fails. When no server holds the changed files, the visual check is skipped. The reason names the files.
+
+The Proof agent chooses which pages to snapshot, at which viewports and in which schemes. It lists the pages with `ndev proof routes --base <ref>`. For a Next.js app, this command reads the `app/` and `pages/` folders and marks the pages that the change touches. The `routes` in `.ndev.json` are hints. The agent takes snapshots with `ndev proof shoot`, and gives the reason for each request. Proof starts the dev server, takes the same pages on the base branch, and gives the agent the path of each image.
+
+Proof refuses a request, with a repair line, when:
+
+- a route is not a concrete path on the server, for example a URL or `/posts/[id]`;
+- `.ndev.json` does not list the server;
+- the request has no reason;
+- `--viewports` or `--schemes` is empty;
+- two routes have one image folder, such as `/a-b` and `/a/b`;
+- the request goes over a limit in `proof.snapshots`: `maxRoutes` (10 by default), `maxCells` (60) or `maxCalls` (6). A cell is one route at one viewport and scheme on the head. The harness also takes each cell on the base.
+
+The comment lists each request: the server, the routes, the cells, the reason and the outcome. When the agent passes the visual check with no snapshot, or after a snapshot failed, the check is `not-run`.
+
+The trivial tier has no agent. For each dev server, it snapshots the `routes` in `.ndev.json` and the changed pages that it finds. When there are none, it snapshots `/`. The limits in `proof.snapshots` bind the agent only, so the trivial tier shoots every route that it lists.
 
 ## The tiers
 
@@ -71,7 +86,7 @@ Proof is on by default. These settings turn it off:
 | One check | Set the check to false, for example `"proof": { "checks": { "visual": false } }`. |
 | Proof on one pull request | Add the label `no-proof`. Set a different label with `"proof": { "label": "<name>" }`. |
 
-Proof reads these settings from the base branch, not from the pull request. A pull request cannot turn Proof off for itself. Proof also skips a draft pull request. A skipped run posts the `ndev proof` check as skipped, with the reason. A skipped check does not block the merge.
+Proof reads these settings from the base branch, not from the pull request. A pull request cannot turn Proof off for itself. Proof also skips a draft pull request. A skipped run posts the `ndev proof` check as skipped, with the reason. A skipped check does not block the merge. The job `ndev proof run` still ends green, and its job summary says that the run was skipped. Only the `ndev proof` check run holds the result.
 
 ## Cost
 

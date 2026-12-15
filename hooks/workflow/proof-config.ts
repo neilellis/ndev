@@ -18,6 +18,8 @@ const LIMIT_TIERS = ['standard', 'complex'] as const
 const LIMIT_KEYS = ['turns', 'budget']
 export type AgentLimit = { turns: number; budget: number }
 export type ProofLimits = Record<(typeof LIMIT_TIERS)[number], AgentLimit>
+const SNAPSHOT_KEYS = ['maxRoutes', 'maxCells', 'maxCalls'] as const
+export type SnapshotBudget = Record<(typeof SNAPSHOT_KEYS)[number], number>
 
 export type Proof = {
   enabled?: boolean
@@ -27,6 +29,7 @@ export type Proof = {
   label?: string
   tiers?: ProofTiers
   limits?: Partial<Record<(typeof LIMIT_TIERS)[number], Partial<AgentLimit>>>
+  snapshots?: Partial<SnapshotBudget>
 }
 
 export type ProofSettings = {
@@ -37,11 +40,12 @@ export type ProofSettings = {
   label: string
   tiers: Required<ProofTiers>
   limits: ProofLimits
+  snapshots: SnapshotBudget
 }
 
 const DEV_SERVER_NAME = /^[A-Za-z0-9._-]+$/
 const SERVER_KEYS = ['command', 'cwd', 'port', 'ready', 'env', 'routes', 'timeout']
-const PROOF_KEYS = ['enabled', 'checks', 'viewports', 'schemes', 'label', 'tiers', 'limits']
+const PROOF_KEYS = ['enabled', 'checks', 'viewports', 'schemes', 'label', 'tiers', 'limits', 'snapshots']
 const LABEL = /^[^,\s][^,]{0,49}$/
 
 const DEFAULT_PROOF: ProofSettings = {
@@ -56,6 +60,7 @@ const DEFAULT_PROOF: ProofSettings = {
   label: 'no-proof',
   tiers: { small: 50, large: 400 },
   limits: { standard: { turns: 40, budget: 3 }, complex: { turns: 100, budget: 10 } },
+  snapshots: { maxRoutes: 10, maxCells: 60, maxCalls: 6 },
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -99,6 +104,13 @@ function limitsError(raw: unknown): string | undefined {
   return undefined
 }
 
+function snapshotsError(raw: unknown): string | undefined {
+  const shape = `"proof.snapshots" is ${JSON.stringify(raw)}; use { "maxRoutes": 10, "maxCells": 60, "maxCalls": 6 }, each a whole number from 1; the keys are ${list(SNAPSHOT_KEYS)}`
+  if (!isObject(raw) || Object.keys(raw).some(key => !(SNAPSHOT_KEYS as readonly string[]).includes(key))) return shape
+  if (Object.values(raw).some(value => !Number.isInteger(value) || (value as number) < 1)) return shape
+  return undefined
+}
+
 export function proofError(raw: unknown): string | undefined {
   if (!isObject(raw)) return '"proof" must be an object such as { "enabled": true }'
   const extra = Object.keys(raw).filter(key => !PROOF_KEYS.includes(key))
@@ -125,7 +137,11 @@ export function proofError(raw: unknown): string | undefined {
     const large = (tiers.large as number | undefined) ?? DEFAULT_PROOF.tiers.large
     if (small >= large) return shape
   }
-  if (raw.limits !== undefined) return limitsError(raw.limits)
+  if (raw.limits !== undefined) {
+    const error = limitsError(raw.limits)
+    if (error) return error
+  }
+  if (raw.snapshots !== undefined) return snapshotsError(raw.snapshots)
   return undefined
 }
 
@@ -142,5 +158,6 @@ export function proofSettings(raw: Proof | undefined): ProofSettings {
       standard: { ...DEFAULT_PROOF.limits.standard, ...proof.limits?.standard },
       complex: { ...DEFAULT_PROOF.limits.complex, ...proof.limits?.complex },
     },
+    snapshots: { ...DEFAULT_PROOF.snapshots, ...proof.snapshots },
   }
 }

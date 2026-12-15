@@ -108,7 +108,7 @@ function serverIn(root, dir, manifest, manager, installDir) {
   const configured = flag === undefined ? configPort(join(root, dir), framework[2]) : {}
   const port = Number(flag ?? configured.port ?? framework[1])
   const portNote = configured.file && configured.port === undefined ? `port ${port} is the ${framework[2]} default, because ${configured.file} has no literal port` : null
-  const server = { command: `${{ berry: 'yarn', unlocked: 'npm' }[manager] ?? manager} run ${script}`, ...(dir === '.' ? {} : { cwd: dir }), port, ready: `http://localhost:${port}/`, routes: ['/'] }
+  const server = { command: `${{ berry: 'yarn', unlocked: 'npm' }[manager] ?? manager} run ${script}`, ...(dir === '.' ? {} : { cwd: dir }), port, ready: `http://localhost:${port}/` }
   return { name: dir === '.' ? 'web' : basename(dir), dir, framework: framework[0], server, manager, install: installDir, playwright: Boolean(deps.playwright || deps['@playwright/test']), portNote }
 }
 
@@ -274,7 +274,7 @@ function describe({ root, slug, servers, config, file, secret, playwright, unloc
   lines.push(file.action === 'differs' ? `${file.path}: differs from the workflow that this ndev writes; --force would replace it.` : `${file.path}: ${file.action}${dryRun && file.action !== 'unchanged' ? ' (dry run)' : ''}.`)
   for (const dir of unlocked) lines.push(`${dir === '.' ? root : join(root, dir)} has no lockfile, so the workflow runs npm install, and each run can get other versions. Commit a lockfile to pin them: npm install${dir === '.' ? '' : ` in ${dir}`}, then commit package-lock.json.`)
   if (servers.length === 0) lines.push('No dev server found: no package.json script runs a known web framework, so the visual check is skipped.')
-  for (const found of servers) lines.push(`Dev server ${found.name} (${found.framework}): ${found.server.command}${found.server.cwd ? ` in ${found.server.cwd}` : ''}, ready at ${found.server.ready}, routes ${found.server.routes.join(', ')}${found.portNote ? `; ${found.portNote}` : ''}.`)
+  for (const found of servers) lines.push(`Dev server ${found.name} (${found.framework}): ${found.server.command}${found.server.cwd ? ` in ${found.server.cwd}` : ''}, ready at ${found.server.ready}${found.portNote ? `; ${found.portNote}` : ''}.`)
   if (config.moved?.moved) lines.push(`Moved ${config.moved.from} to ${config.moved.to}, the new name of the project config. Commit the rename.`)
   if (config.kept) lines.push(`${config.path} already has devServers, so they were kept.`)
   if (config.action === 'pending') lines.push(`${config.path}: pending. Confirm the dev servers above, then run ndev proof install ${root} --yes to write them and the proof section.`)
@@ -283,7 +283,7 @@ function describe({ root, slug, servers, config, file, secret, playwright, unloc
   if (secret.state === 'set') lines.push('The ANTHROPIC_API_KEY secret is set.')
   else if (secret.state === 'missing') lines.push(`The ANTHROPIC_API_KEY secret is not a repository secret of ${slug}. An organization secret is not listed here; if there is none, set it: gh secret set ANTHROPIC_API_KEY --repo ${slug}`)
   else lines.push(`The ANTHROPIC_API_KEY secret could not be checked: ${secret.reason}. Check it: gh secret list${slug ? ` --repo ${slug}` : ''}`)
-  lines.push(`To make Proof gate the merge, add "ndev proof" as a required status check: ${slug ? `https://github.com/${slug}/settings/rules` : 'the repository settings, Rules'}. A pull request from a fork gets no secret, so Proof skips it, and the job summary of the fork job says why. It gets no ndev proof check and cannot merge until a maintainer pushes its branch to ${slug ?? 'the repository'} and Proof runs there.`)
+  lines.push(`To make Proof gate the merge, add the check run "ndev proof" as a required status check: ${slug ? `https://github.com/${slug}/settings/rules` : 'the repository settings, Rules'}. Do not require the job "ndev proof run": it ends green when Proof skips the pull request. A pull request from a fork gets no secret, so Proof skips it, and the job summary of the fork job says why. It gets no ndev proof check and cannot merge until a maintainer pushes its branch to ${slug ?? 'the repository'} and Proof runs there.`)
   return lines.join('\n')
 }
 

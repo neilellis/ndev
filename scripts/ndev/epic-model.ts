@@ -299,7 +299,7 @@ Read only the cited sections of \`NORTH_STAR.md\` in the issue or spec. Use thos
 ## Rules
 
 1. Read the issue, and the spec file(s) it names, before any code.
-2. Work in this worktree under the usual workflow: call mcp__ndev__started with issue ${sub.issue} and set the steering to auto. Work test first.
+2. Work in this worktree under the usual workflow: call mcp__ndev__started with issue ${sub.issue}, then mcp__ndev__setSteering with steering "auto" and reason "epic #${epic.epic} worker; the coordinator answers questions". Without the reason, the steering change waits for a human in a terminal. Work test first.
 3. Make one PR to the default branch.${stack ? ` While #${stack.on.issue} is not merged, its base is ${stack.branch}: see "Stacked on #${stack.on.issue}" below.` : ''}
 4. Register each migration with mcp__ndev__addMigration.
 5. Stay inside the issue. Report a discovery outside it; do not fix it, unless it blocks the checks.

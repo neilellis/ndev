@@ -551,13 +551,17 @@ test('a reminder that the host delivers while its state still holds starts its t
   expect(aborted).toEqual([])
 })
 
-test('three turn ends with no progress reach the human as a block', async ($, on) => {
+test('three turn ends with no progress tell the human once, with no block, and the agent then goes on by itself', async ($, on) => {
   const w = engine(on)
   await start($, w)
-  for (let i = 0; i < 4; i++) await turnEnds($)
+  for (let i = 0; i < 5; i++) await turnEnds($)
   expect(w.prompts.length).toBe(3)
-  expect(w.state()?.state).toBe('blocked')
-  expect(w.alerts).toEqual(['raise'])
+  expect(w.state()?.state).toBe('developing')
+  expect(w.alerts).toEqual([])
+  expect(w.notices.length).toBe(1)
+  w.s.sha = 'cccc'
+  await turnEnds($)
+  expect(w.prompts.length).toBe(4)
 })
 
 test('progress resets the count of reminders', async ($, on) => {

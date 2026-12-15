@@ -98,10 +98,43 @@ test('blocked refuses when already blocked or done, and unblocked refuses when n
 })
 
 test('no phase tool moves a blocked workflow', () => {
-  for (const tool of ['finishedDevelopment', 'checkpoint', 'done'] as Tool[]) {
+  for (const tool of ['finishedDevelopment', 'done'] as Tool[]) {
     const r = afterTool({ state: 'blocked', previous: 'developing' }, tool, facts())
     expect((r as { refused: string }).refused).toContain('unblocked')
   }
+})
+
+test('a checkpoint in blocked commits other work and the question stays open', () => {
+  expect(afterTool({ state: 'blocked', previous: 'developing' }, 'checkpoint', facts())).toEqual({ state: 'blocked', previous: 'developing' })
+  expect(afterTool({ state: 'blocked', previous: 'revising' }, 'checkpoint', facts())).toEqual({ state: 'blocked', previous: 'revising' })
+  expect(afterTool({ state: 'blocked', previous: 'finishing' }, 'checkpoint', facts())).toEqual({ state: 'blocked', previous: 'ci' })
+  expect(afterTool({ state: 'blocked', previous: 'developed' }, 'checkpoint', facts({ planned: true }))).toEqual({ state: 'blocked', previous: 'developing' })
+})
+
+test('a checkpoint is refused while the plan waits for sign-off, and the refusal names only unblocked', () => {
+  const r = afterTool({ state: 'blocked', previous: 'developing' }, 'checkpoint', facts({ planSignOff: true })) as { refused: string }
+  expect(r.refused).toContain('sign-off')
+  expect(r.refused).not.toContain('or checkpoint')
+  expect(r.refused).toContain('skip')
+  expect(r.refused).toContain('goto')
+})
+
+test('a checkpoint in blocked is refused where the earlier state takes none', () => {
+  for (const previous of ['planning', 'interviewing', 'setup'] as State[]) {
+    const r = afterTool({ state: 'blocked', previous }, 'checkpoint', facts())
+    expect((r as { refused: string }).refused).toContain(`"${previous}"`)
+    expect((r as { refused: string }).refused).toContain('skip')
+    expect((r as { refused: string }).refused).toContain('goto')
+  }
+  expect('refused' in afterTool({ state: 'blocked', previous: 'done' }, 'checkpoint', facts())).toBe(true)
+  expect(afterTool({ state: 'blocked', previous: 'done' }, 'checkpoint', facts({ prOpen: true }))).toEqual({ state: 'blocked', previous: 'ci' })
+  expect('refused' in afterTool({ state: 'wait', previous: 'developing' }, 'checkpoint', facts())).toBe(true)
+})
+
+test('the step of blocked names checkpoint for other work and PauseGoal for a goal', () => {
+  const step = nextStep('blocked', facts())
+  expect(step).toContain('checkpoint')
+  expect(step).toContain('PauseGoal')
 })
 
 test("followUp('this_agent') sends a state past development back to developing", () => {
@@ -152,7 +185,6 @@ test('started: the first state follows the mode, and the gates come first', () =
   expect(afterStarted(undefined, { mode: 'heavy' })).toEqual({ state: 'planning' })
   expect(afterStarted(undefined, { mode: 'light' })).toEqual({ state: 'developing' })
   expect(afterStarted(undefined, { mode: 'heavy', scriptsMissing: true })).toEqual({ state: 'setup' })
-  expect(afterStarted(undefined, { mode: 'heavy', blockerOpen: true })).toEqual({ state: 'blocked', previous: 'planning' })
 })
 
 test('started: setup goes on once the scripts exist; a resume keeps the state', () => {
@@ -197,9 +229,19 @@ test('every state tells the human what they can do next, in each mode and steeri
   // The options follow the state and the facts.
   expect(humanStep('blocked', facts())).toContain('/unblock')
   expect(humanStep('wait', facts())).toContain('/unblock')
-  expect(humanStep('interviewing', facts({ steering: 'interactive' }))).toContain('/flow skip')
+  expect(humanStep('interviewing', facts({ steering: 'interactive' }))).toContain('tell the agent to go on without the interview')
   expect(humanStep('done', facts({ level: 'formal_project' }))).toContain('merge')
   expect(humanStep('done', facts({ merged: true }))).not.toContain('merge the PR')
+})
+
+test('every active state shows the agent how to move on by itself, and no state leaves the move to a human', () => {
+  for (const mode of ['light', 'heavy', 'hack'] as const) for (const steering of ['interactive', 'auto'] as const) for (const state of STATES) {
+    const step = nextStep(state, facts({ mode, steering }))
+    expect(step).not.toMatch(/only a human/i)
+    if (state === 'done' || state === 'wait') continue
+    expect(step).toContain('Call skip with a reason to leave this phase, or goto with a state and a reason')
+  }
+  expect(humanStep('blocked', facts())).toContain('unblocks the workflow itself')
 })
 
 test('the attempt limit is three, as the flow chart says', () => {
@@ -254,7 +296,7 @@ test('skip of setup goes to the first phase of the mode', () => {
 })
 
 test('skip has no way past finishing, done or a block, and names what to do', () => {
-  expect(afterSkip({ state: 'finishing' }, 'heavy')).toEqual({ refused: expect.stringContaining('goto done') })
+  expect(afterSkip({ state: 'finishing' }, 'heavy')).toEqual({ refused: expect.stringContaining('Call done, or call goto with a state and a reason') })
   expect(afterSkip({ state: 'blocked', previous: 'ci' }, 'heavy')).toEqual({ refused: expect.stringContaining('unblock') })
   expect('refused' in afterSkip({ state: 'done' }, 'heavy')).toBe(true)
 })

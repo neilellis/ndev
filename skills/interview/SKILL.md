@@ -40,7 +40,7 @@ Offer an ADR for each decision that passes the three tests of `${CLAUDE_PLUGIN_R
 
 When the answers settle a term of the domain, write it to the project glossary (`GLOSSARY.md` at the root, or where the project keeps it): the term, its meaning in one sentence, and the words to avoid. Write only the terms the human accepted.
 
-A heavy issue with no answered round cannot leave by itself, unless `followUp` started its worker. Only a human can skip the interview, with `/flow skip <reason>`.
+A heavy issue with no answered round does not leave by `interview()`, unless `followUp` started its worker. When the human cannot answer, or the issue already settles each decision, call `skip` with the reason.
 
 ## Write a round
 

@@ -390,12 +390,12 @@ test('interview() with no questions goes on when light, and a heavy issue refuse
   expect(light.state()?.state).toBe('developing')
 })
 
-test('a heavy issue with no answers cannot leave by itself, and a human can skip it', async ($, on) => {
+test('a heavy issue with no answers does not leave by interview(), and a skip leaves it', async ($, on) => {
   const w = engine(on, { wf: asking({ mode: 'heavy' }) })
   await human($, w)
   const r = await tool($, 'interview')
   expect(r.isError).toBe(true)
-  expect(r.text).toContain('/flow skip')
+  expect(r.text).toContain('call skip with the reason')
   expect(w.state()?.state).toBe('interviewing')
   await command($, 'skip no decisions are open')
   expect(w.state()?.state).toBe('planning')

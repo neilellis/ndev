@@ -159,6 +159,8 @@ test('each departure from the spec goes to the decisions log: the implementer pr
   const implementer = readFileSync(f.ok('brief', '40', '41', 'implementer').path, 'utf8')
   assert.match(implementer, /each departure from the spec with its proposed D-entry for the spec's decisions log: what, why, the alternative/)
   assert.match(implementer, /no departure is accepted without a D-entry/i)
+  assert.match(implementer, /ndev flow steering auto --issue 41 --reason "epic #40 worker; the coordinator answers questions"/)
+  assert.doesNotMatch(implementer, /set the steering to auto\./)
   f.ok('issue', '40', '41', 'implementing', '--worker', 'worker-1', '--workspace', f.root)
   f.ok('issue', '40', '41', 'reviewing', '--pr', '61', '--worker', 'review-1')
   const reviewer = readFileSync(f.ok('brief', '40', '41', 'reviewer').path, 'utf8')
