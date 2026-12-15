@@ -252,9 +252,9 @@ export function afterTool(position: Position, tool: Tool, facts: Facts): Move {
   // Started can land in blocked with the interview still to come, and auto then gives it up.
   if (tool === 'setAuto' && state === 'blocked') return { state, previous: position.previous === 'interviewing' ? afterInterview(facts.mode) : position.previous }
   if (tool === 'checkpoint' && state === 'blocked' && position.previous) {
-    if (facts.planSignOff) return { refused: 'Refused: checkpoint is not valid while the plan waits for the human\'s sign-off, because no code goes in before it. Nothing changed. The tool for this state is unblocked, once the human signs off.' }
+    if (facts.planSignOff) return { refused: `Refused: checkpoint is not valid while the plan waits for the human's sign-off, because no code goes in before it. Nothing changed. The tool for this state is unblocked, once the human signs off. ${MOVE_ON}` }
     const earlier = checkpointMove(position.previous, facts)
-    if (!earlier) return { refused: `Refused: checkpoint is not valid in the state "blocked", because the earlier state "${position.previous}" takes no commit. Nothing changed. The tool for this state is unblocked.` }
+    if (!earlier) return { refused: `Refused: checkpoint is not valid in the state "blocked", because the earlier state "${position.previous}" takes no commit. Nothing changed. The tool for this state is unblocked. ${MOVE_ON}` }
     return { state: 'blocked', previous: earlier.state }
   }
   if (state === 'blocked' || state === 'wait') return wrong(position, tool, facts.mode)
