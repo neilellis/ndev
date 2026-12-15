@@ -197,11 +197,21 @@ test('wait checks reads the earlier commits only once the head has no running or
   assert.deepEqual(f.calls().map(call => call.split(' ')[0]), ['pr', 'pr', 'api', 'api', 'api'])
 })
 
-test('wait checks keeps a queued run when a completed run shares the same startedAt timestamp', t => {
-  const same = '2026-11-24T10:05:00Z'
+test('wait checks keeps a queued run even if a completed run has a newer startedAt, and keeps StatusContext separate from CheckRun', t => {
+  const pendingStatus = { __typename: 'StatusContext', context: 'codecov/patch', state: 'PENDING', targetUrl: 'https://codecov.io/1' }
+  const successStatus = { __typename: 'StatusContext', context: 'codecov/patch', state: 'SUCCESS', targetUrl: 'https://codecov.io/1' }
   const f = fixture(t, [
-    [run('checks', 'QUEUED', '', same), run('checks', 'COMPLETED', 'SUCCESS', same)],
-    [run('checks', 'COMPLETED', 'SUCCESS', same)],
+    [
+      run('checks', 'QUEUED', '', '2026-11-24T10:00:00Z'),
+      run('checks', 'COMPLETED', 'SUCCESS', '2026-11-24T10:05:00Z'),
+      pendingStatus,
+      run('codecov/patch', 'COMPLETED', 'SUCCESS', '2026-11-24T10:05:00Z', { workflowName: '' }),
+    ],
+    [
+      run('checks', 'COMPLETED', 'SUCCESS', '2026-11-24T10:05:00Z'),
+      successStatus,
+      run('codecov/patch', 'COMPLETED', 'SUCCESS', '2026-11-24T10:05:00Z', { workflowName: '' }),
+    ],
   ])
   const result = wait(f, ['checks', '7', '--period', '1'])
   assert.equal(result.status, 0, result.stdout || result.stderr)

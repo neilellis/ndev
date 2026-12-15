@@ -10,12 +10,13 @@ export function newestRuns(items) {
   for (const item of items) {
     const label = item.name || item.context
     if (!label) throw new CliError(1, `A check in the rollup has no name: ${JSON.stringify(item)}.`, { repair: 'Run gh pr checks <pr> and inspect the rollup.' })
-    const key = `${item.workflowName ?? ''}\0${label}`
+    const kind = item.__typename === 'StatusContext' || item.context ? 'status' : 'run'
+    const key = `${kind}\0${item.workflowName ?? ''}\0${label}`
     const known = item.startedAt && !item.startedAt.startsWith('0001-') ? item.startedAt : ''
     const started = known || (item.status === 'COMPLETED' || item.state ? '' : '9999')
     const running = isRunning(item)
     const seen = latest.get(key)
-    const wins = !seen || started > seen.started || (started === seen.started && (running || !seen.running))
+    const wins = !seen || (running && !seen.running) || (running === seen.running && started >= seen.started)
     if (wins) latest.set(key, { started, running, item, label })
   }
   return [...latest.values()]
