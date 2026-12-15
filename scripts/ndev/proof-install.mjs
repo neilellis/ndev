@@ -283,7 +283,7 @@ function describe({ root, slug, servers, config, file, secret, playwright, unloc
   if (secret.state === 'set') lines.push('The ANTHROPIC_API_KEY secret is set.')
   else if (secret.state === 'missing') lines.push(`The ANTHROPIC_API_KEY secret is not a repository secret of ${slug}. An organization secret is not listed here; if there is none, set it: gh secret set ANTHROPIC_API_KEY --repo ${slug}`)
   else lines.push(`The ANTHROPIC_API_KEY secret could not be checked: ${secret.reason}. Check it: gh secret list${slug ? ` --repo ${slug}` : ''}`)
-  lines.push(`To make Proof gate the merge, add "ndev proof" as a required status check: ${slug ? `https://github.com/${slug}/settings/rules` : 'the repository settings, Rules'}. A pull request from a fork gets no secret, so Proof skips it, and the job summary of the fork job says why. It gets no ndev proof check and cannot merge until a maintainer pushes its branch to ${slug ?? 'the repository'} and Proof runs there.`)
+  lines.push(`To make Proof gate the merge, add the check run "ndev proof" as a required status check: ${slug ? `https://github.com/${slug}/settings/rules` : 'the repository settings, Rules'}. Do not require the job "ndev proof run": it ends green when Proof skips the pull request. A pull request from a fork gets no secret, so Proof skips it, and the job summary of the fork job says why. It gets no ndev proof check and cannot merge until a maintainer pushes its branch to ${slug ?? 'the repository'} and Proof runs there.`)
   return lines.join('\n')
 }
 
