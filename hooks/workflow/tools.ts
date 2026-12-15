@@ -54,6 +54,7 @@ export type Workflow = {
   prs: number[]
   prTitle?: string
   prBody?: string
+  pendingMoves?: string[]
   // Two to five lower-case words from the agent. The Orca workspace is <issue>-<shortName>, and <PR>-<shortName> once a PR is added.
   shortName?: string
   // What Orca shows now, so that a save sends only a change.
@@ -76,7 +77,7 @@ export type Workflow = {
   releasedAt?: number
   evidence: { review?: Evidence; checks?: Evidence & { byHuman?: boolean }; smoke?: Evidence }
   // /flow off: the record stays, and the tools and reminders stop.
-  off?: { at: number; reason: string }
+  off?: { at: number; reason: string; by?: 'human' | 'agent' }
   // A skip of setup: the commits go on without the missing check scripts.
   noChecks?: boolean
   // The heartbeat saw every PR merged or closed, so it reads GitHub no more.
@@ -677,8 +678,27 @@ async function afterHumanMerge($: EngineInterface, wf: Workflow, pr: Pr, sha: st
   return notes
 }
 
+async function flushPendingMoves($: EngineInterface, wf: Workflow): Promise<string[]> {
+  if (!wf.pendingMoves?.length || wf.direct || !wf.prs[0]) return []
+  const kept: string[] = []
+  const notes: string[] = []
+  for (const body of wf.pendingMoves) {
+    try { await comment($, wf.root, wf.repo, wf.prs[0], body) }
+    catch (error) {
+      kept.push(body)
+      notes.push(`PR #${wf.prs[0]} does not record an earlier move yet: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+  wf.pendingMoves = kept.length ? kept : undefined
+  return notes
+}
+
 async function setUpPr($: EngineInterface, wf: Workflow, title: string, shared?: number): Promise<string | undefined> {
-  if (wf.direct || wf.prs.length) return
+  if (wf.direct) return
+  if (wf.prs.length) {
+    const flushed = await flushPendingMoves($, wf)
+    return flushed.length ? flushed.join('\n') : undefined
+  }
   const open = shared ? [] : await ghLines<{ number: number }>($, wf.root, wf.repo, ['pr-list', '--head', wf.branch, '--state', 'open'])
   if (shared ?? open[0]) {
     wf.prs = [(shared ?? open[0]!.number)]
@@ -689,7 +709,8 @@ async function setUpPr($: EngineInterface, wf: Workflow, title: string, shared?:
       const body = pending && !old.trim() ? pending : old
       return namesIssue(body, wf.issue) ? body : `${body.trimEnd()}\n\nCloses #${wf.issue}\n`
     })
-    return
+    const flushed = await flushPendingMoves($, wf)
+    return flushed.length ? flushed.join('\n') : undefined
   }
   const ahead = await gitOut(wf.root, $, 'rev-list', '--count', `origin/${wf.base}..HEAD`)
   if (ahead === '0') {
@@ -711,7 +732,8 @@ async function setUpPr($: EngineInterface, wf: Workflow, title: string, shared?:
   if (!number) throw new Error(`gh.sh pr-new printed no pull request URL: ${made.slice(0, 200)}`)
   wf.prs = [Number(number)]
   wf.prTitle = wf.prBody = undefined
-  return note
+  const flushed = await flushPendingMoves($, wf)
+  return [note, ...flushed].filter(Boolean).join('\n') || undefined
 }
 
 async function openPendingPr($: EngineInterface, wf: Workflow): Promise<string | undefined> {
@@ -776,7 +798,7 @@ const addTypes = (wf: Workflow, types: readonly ChangeType[]) => {
 }
 
 const OFF_PROJECT = (path: string) => `Refused: the workflow is off for this project (${path} sets "workflow": false). Do the work without these tools, or ask the human to run /flow on project.`
-const OFF_HERE = (wf: Workflow) => `Refused: the human turned this workflow off (${wf.off?.reason}). Do the work without these tools, or ask the human to run /flow on.`
+const OFF_HERE = (wf: Workflow) => `Refused: ${wf.off?.by === 'agent' ? 'an agent' : 'the human'} turned this workflow off (${wf.off?.reason}). Do the work without these tools, or ask the human to run /flow on.`
 const OFF_SESSION = 'Refused: the human turned the workflow off for this session. Nothing changed. Do the work without these tools, or ask the human to type /flow on.'
 // While the workflow is off for the session, these still work: they record a fact and do not move a state.
 const KEEP_STATE_TOOLS = ['addMigration', 'finishedInterview']
@@ -1108,6 +1130,7 @@ async function started($: EngineInterface, c: Ctx): Promise<string> {
   if (joined && !joined.pr && !joined.prs[0] && record.prs[0]) {
     // The issue that this one joined had no PR yet: it shares the one that this call opened.
     joined.prs = [...record.prs]
+    notes.push(...(await flushPendingMoves($, joined)))
     await saveWorkflow($, joined)
   }
   if (!record.pr && record.prs[0]) {
@@ -1594,6 +1617,7 @@ async function finishedDevelopmentOnce($: EngineInterface, c: Ctx, review: { sta
     if (pr.head.ref !== wf.branch) throw new Refuse(`Refused: PR #${n} is on ${pr.head.ref}, and this workflow is on ${wf.branch}.`)
     if (!wf.prs.includes(n)) wf.prs.push(n)
   }
+  await flushPendingMoves($, wf)
   havePr(wf, true)
   let n = wf.prs[0]!
   const session = await $.session.id()
@@ -1623,7 +1647,10 @@ async function finishedDevelopmentOnce($: EngineInterface, c: Ctx, review: { sta
     const opened = await openPendingPr($, wf)
     if (opened) notes.push(opened)
     n = wf.prs[0]!
-    for (const o of finishing) o.prs = [n]
+    for (const o of finishing) {
+      o.prs = [n]
+      notes.push(...(await flushPendingMoves($, o)))
+    }
   }
   const hardened = finishing.filter((o, at) => o.state !== 'developed' && MACHINES[modes[at]!].hardens)
   if (hardened.length) {
@@ -2128,12 +2155,18 @@ export async function jump($: EngineInterface, wf: Workflow, facts: Facts, verb:
     notes.push(await startReview($, wf, facts))
     await saveWorkflow($, wf)
   }
-  if (wf.prs[0] && !wf.direct) {
+  if (!wf.direct) {
     const what = verb === 'skip' ? `skip "${from}", at ${sha.slice(0, 8)}: ${reason}` : `goto "${to}" from "${from}", at ${sha.slice(0, 8)}: ${reason}`
-    try {
-      await comment($, wf.root, wf.repo, wf.prs[0], `<!-- work-heavy-auto:workflow -->\n**work-heavy-auto:** ${by === 'human' ? 'The human ran /flow' : 'The agent ran'}: ${what}`)
-    } catch (error) {
-      notes.push(`The PR does not record this: ${error instanceof Error ? error.message : String(error)}`)
+    const body = `<!-- work-heavy-auto:workflow -->\n**work-heavy-auto:** ${by === 'human' ? 'The human ran /flow' : 'The agent ran'}: ${what}`
+    if (wf.prs[0]) {
+      try {
+        await comment($, wf.root, wf.repo, wf.prs[0], body)
+      } catch (error) {
+        notes.push(`The PR does not record this: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    } else {
+      ;(wf.pendingMoves ??= []).push(body)
+      await saveWorkflow($, wf)
     }
   }
   return { from, notes, holds, reason }

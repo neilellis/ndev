@@ -129,3 +129,22 @@ test('checkpoint before the base check is refused, and the refusal names skip an
   assert.match(r.stderr, /ndev flow skip/)
   assert.equal(held.state().state, 'developing')
 })
+
+test('a skip before the draft PR opens queues the move reason for when the PR opens', t => {
+  const held = fixture(t, { state: 'interviewing', prs: [], prTitle: 'Fix the thing' })
+  const r = held.flow('skip', 'requirements already clear')
+  assert.equal(r.status, 0, r.stdout + r.stderr)
+  assert.equal(held.state().state, 'developing')
+  assert.equal(held.state().pendingMoves?.length, 1)
+  assert.match(held.state().pendingMoves[0], /skip "interviewing".*requirements already clear/)
+})
+
+test('an agent goto is refused in wait and done, and changes nothing', t => {
+  for (const state of ['wait', 'done']) {
+    const held = fixture(t, { state, ...(state === 'wait' ? { previous: 'developing' } : {}) })
+    const r = held.flow('goto', 'ci', 'moving out')
+    assert.notEqual(r.status, 0)
+    assert.match(r.stderr, new RegExp(`state "${state}"`))
+    assert.equal(held.state().state, state)
+  }
+})

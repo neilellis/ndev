@@ -715,9 +715,10 @@ function rewrite(text: string, wf?: Workflow): string {
     .replace(/(?<![\w/.-])ndev:([a-z0-9-]+)/g, 'ndev-$1')
 }
 
+const mover = () => (process.stdin.isTTY && process.stderr.isTTY ? 'human' : 'agent')
 function report(wf: Workflow, config: Config, notes: string[]) {
   const lines = [
-    wf.off ? `Off for this issue: ${wf.off.reason}.` : '',
+    wf.off ? `Off for this issue${wf.off.by ? `, by the ${wf.off.by}` : ''}: ${wf.off.reason}.` : '',
     wf.blocked?.message ? `Blocked: ${wf.blocked.message}` : '',
     `State: ${wf.state}${wf.previous ? ` (then ${wf.previous})` : ''}. Issue #${wf.issue}, mode ${wf.mode}, steering ${wf.steering}.`,
     wf.prs[0] ? `PR: ${prUrl(wf)}` : wf.prTitle ? 'PR: none yet. The first push opens the draft PR.' : '',
@@ -735,8 +736,28 @@ function resolveRepo(root: string, config: Config): string {
   return ghJson<{ repo: string }>(root, undefined, ['repo']).repo
 }
 
+function flushPendingMoves(wf: Workflow): string[] {
+  if (!wf.pendingMoves?.length || wf.direct || !wf.prs[0]) return []
+  const kept: string[] = []
+  const notes: string[] = []
+  for (const body of wf.pendingMoves) {
+    try { comment(wf, wf.prs[0], body) }
+    catch (error) {
+      kept.push(body)
+      notes.push(`PR #${wf.prs[0]} does not record an earlier move yet: ${(error as Error).message}`)
+    }
+  }
+  if (kept.length) wf.pendingMoves = kept
+  else delete wf.pendingMoves
+  return notes
+}
+
 function setUpPr(wf: Workflow, title: string): string | undefined {
-  if (wf.direct || wf.prs.length) return
+  if (wf.direct) return
+  if (wf.prs.length) {
+    const flushed = flushPendingMoves(wf)
+    return flushed.length ? flushed.join('\n') : undefined
+  }
   const open = ghRun(wf.root, wf.repo, ['pr-list', '--head', wf.branch, '--state', 'open']).split('\n').filter(Boolean).map(line => JSON.parse(line) as { number: number })
   if (open[0]) {
     wf.prs = [open[0].number]
@@ -745,7 +766,8 @@ function setUpPr(wf: Workflow, title: string): string | undefined {
       if (pr.head.ref !== wf.branch || pr.state !== 'open') throw new Fail(1, `PR #${pr.number} is ${pr.state} on ${pr.head.ref}. Refusing to join it from ${wf.branch}.`)
       if (!hasIssueRef(pr.body ?? '', wf.issue) && !namesPart(pr.body ?? '', wf.issue)) gh(wf, ['pr-edit', String(pr.number), '--body-file', writeTemp(wf, 'pr-body.md', `${(pr.body || '').trimEnd()}\n\nCloses #${wf.issue}\n`)])
     }
-    return
+    const flushed = flushPendingMoves(wf)
+    return flushed.length ? flushed.join('\n') : undefined
   }
   if (gitOk(wf.root, 'rev-list', '--count', `origin/${wf.base}..HEAD`) === '0') {
     wf.prTitle = title
@@ -763,7 +785,8 @@ function setUpPr(wf: Workflow, title: string): string | undefined {
   wf.prs = [Number(number)]
   delete wf.prTitle
   delete wf.prBody
-  return note
+  const flushed = flushPendingMoves(wf)
+  return [note, ...flushed].filter(Boolean).join('\n') || undefined
 }
 
 function openPendingPr(wf: Workflow): string | undefined {
@@ -833,6 +856,12 @@ function started(root: string, config: Config, args: Args) {
   return report(wf, config, [`Issue #${issue}: ${info.title}`, ...notes])
 }
 
+function refuseMergedPrCommit(wf: Workflow, verb: string) {
+  const n = wf.prs[0]
+  if (!n || wf.direct || !readPr(wf, n).merged) return
+  const shared = wf.pr ? `ndev flow off --pr ${n}, then ` : ''
+  throw new Fail(1, `ndev-flow ${verb}: PR #${n} is merged, so a commit pushed to ${wf.branch} reaches no review. Nothing changed. Repair: keep the unpushed commits and put them on a follow-up PR: git switch -c <follow-up-branch>, git push -u origin <follow-up-branch>, open a PR that says Closes #${wf.issue} (ndev project pr-new), then ${shared}ndev flow repair --issue ${wf.issue} --pr <new-pr>. Do not push the merged branch with plain git. ndev flow skip <reason> and ndev flow goto <state> <reason> still move the workflow.`)
+}
 function checkpoint(wf: Workflow, config: Config, args: Args) {
   const message = need(args, 'message')
   const files = list(need(args, 'files'))
@@ -850,6 +879,7 @@ function checkpoint(wf: Workflow, config: Config, args: Args) {
   const branch = gitOk(wf.root, 'branch', '--show-current')
   const localBranch = wf.localBranch || wf.branch
   if (branch !== localBranch || (branch === wf.base && !wf.direct)) throw new Fail(1, `Checkpoint for #${wf.issue} expects ${localBranch}, found ${branch || 'detached HEAD'} (base ${wf.base}). Repair: git switch ${localBranch}.`)
+  refuseMergedPrCommit(wf, 'checkpoint')
   const op = wf.op?.tool === 'checkpoint' ? wf.op : { id: opId(wf, 'checkpoint'), tool: 'checkpoint' }
   wf.op = op
   save(wf)
@@ -1646,7 +1676,6 @@ function leaveInterviewFile(wf: Workflow, verb: string): string[] {
   return [`The chat round "${chatRound.title}" had no answers, and it is dropped.`]
 }
 
-const mover = () => (process.stdin.isTTY && process.stderr.isTTY ? 'human' : 'agent')
 function jumpTo(wf: Workflow, config: Config, verb: string, to: Position, reason: string) {
   const from = wf.state
   if (!wf.pr && wf.prs[0] && !['setup', 'interviewing', 'planning', 'developing'].includes(to.state)) {
@@ -1680,10 +1709,16 @@ function jumpTo(wf: Workflow, config: Config, verb: string, to: Position, reason
   apply(wf, to, verb, notes)
   if (owner) wf.owner = owner
   save(wf)
-  if (wf.prs[0] && !wf.direct) {
+  if (!wf.direct) {
     const what = verb === 'skip' ? `skip "${from}", at ${sha.slice(0, 8)}: ${reason}` : `goto "${to.state}" from "${from}", at ${sha.slice(0, 8)}: ${reason}`
-    try { comment(wf, wf.prs[0], `The ${by} ran ${FLOW} ${what}`) }
-    catch (error) { notes.push(`PR #${wf.prs[0]} does not record this ${verb}: ${(error as Error).message}. Repair: post the reason on PR #${wf.prs[0]} with ${FLOW} comment.`) }
+    const body = `The ${by} ran ${FLOW} ${what}`
+    if (wf.prs[0]) {
+      try { comment(wf, wf.prs[0], body) }
+      catch (error) { notes.push(`PR #${wf.prs[0]} does not record this ${verb}: ${(error as Error).message}. Repair: post the reason on PR #${wf.prs[0]} with ${FLOW} comment.`) }
+    } else {
+      ;(wf.pendingMoves ??= []).push(body)
+      save(wf)
+    }
   }
   return report(wf, config, notes)
 }
@@ -1705,6 +1740,7 @@ function refuseUnchanged(wf: Workflow, key: 'state' | 'mode' | 'steering', value
 }
 function goto(wf: Workflow, config: Config, args: Args) {
   const state = gotoState(args)
+  if (mover() === 'agent' && (wf.state === 'wait' || wf.state === 'done')) throw new Fail(1, `Refused: an agent cannot run goto in the state "${wf.state}". Nothing changed.`)
   refuseUnchanged(wf, 'state', state)
   return jumpTo(wf, config, 'goto', { state }, need(args, 'reason'))
 }
@@ -2045,6 +2081,7 @@ function repairFlow(root: string, config: Config, args: Args) {
   if (wf.base !== pr.base.ref) delete wf.baseCheck
   wf.base = pr.base.ref
   wf.prs = [number]
+  flushPendingMoves(wf)
   wf.owner = { session: session(), at: now() }
   wf.lastRepair = { ...previous, head: sha, remote, at: now() }
   wf.evidence = {}
@@ -2294,7 +2331,10 @@ function dispatchFlow(argv: string[], options: { json?: boolean }) {
     if (request) return request
   }
   if (command === 'on' || command === 'off') {
-    if (command === 'off') wf.off = { at: now(), reason: args.reason || 'Disabled by the human.' }
+    if (command === 'off') {
+      const by = mover()
+      wf.off = { at: now(), reason: args.reason || `Disabled by the ${by}.`, by }
+    }
     else delete wf.off
     save(wf)
     return report(wf, config, [`Workflow ${command} for #${wf.issue}.`])
@@ -2491,6 +2531,7 @@ function developMembers(root: string, config: Config, args: Args, numbers: Recor
   if (gitOk(root, 'branch', '--show-current') !== (lead.localBranch || lead.branch)) throw new Fail(1, `The workflow expects branch ${lead.localBranch || lead.branch}. Switch to it before committing.`)
   args.message ||= `Finish work on ${targets.map(n => '#' + n).join(', ')}`
   lead.prs = [...new Set([...lead.prs, ...prs])]
+  flushPendingMoves(lead)
   const members = local.filter(record => record.prs[0] === pr && !record.direct)
   if (lead.direct || members.length < 2) return finishedDevelopment(lead, config, args)
   let committed = false

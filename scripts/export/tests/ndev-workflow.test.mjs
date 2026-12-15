@@ -41,9 +41,17 @@ function project() {
   const workflow = { issue: 7, repo: 'test/project', root: work, branch: 'feature', base: 'main', prs: [9], mode: 'light', steering: 'auto', state: 'developing', baseCheck: { exitCode: 0 }, noChecks: true, evidence: {}, history: [], followUps: [], migrations: [], attempts: 0, nudges: { count: 0 }, rev: 1 }
   const file = join(work, '.neil-dev.issue-7.json')
   writeFileSync(file, JSON.stringify({ version: 1, issue: 7, workflow }))
-  const checkpoint = (extra = {}) => run(work, process.execPath, [source, 'checkpoint', '--issue', '7', '--message', 'Second feature change', '--files', 'next.txt'], extra)
+  const gh = join(dir, 'fake-gh.sh')
+  writeFileSync(gh, `#!/bin/sh
+case "$1" in
+  pr-read) echo '{"number":9,"state":"open","merged":false,"head":{"ref":"feature"},"base":{"ref":"main"}}' ;;
+  *) echo "unexpected gh: $*" >&2; exit 9 ;;
+esac
+`)
+  chmodSync(gh, 0o755)
+  const checkpoint = (extra = {}) => run(work, process.execPath, [source, 'checkpoint', '--issue', '7', '--message', 'Second feature change', '--files', 'next.txt'], { NDEV_FLOW_GH: gh, ...extra })
   writeFileSync(join(work, 'next.txt'), 'next\n')
-  return { dir, origin, work, checkpoint, file }
+  return { dir, origin, work, checkpoint, file, gh }
 }
 function rebase(work) {
   git(work, 'switch', '-q', 'main')
@@ -111,7 +119,7 @@ test('a checkpoint refuses an unrelated staged path before committing', () => {
 
 function flow(project, args, extra = {}) {
   const script = `import * as flow from ${JSON.stringify(new URL('../flow/cli.ts', import.meta.url))}; try { console.log(JSON.stringify(flow.runFlow(process.argv.slice(1)))) } catch (error) { console.error([error.message, error.repair].filter(Boolean).join(" Repair: ")); process.exitCode = error.code || 1 }`
-  return run(project.work, process.execPath, ['--input-type=module', '-e', script, '--', ...args], extra)
+  return run(project.work, process.execPath, ['--input-type=module', '-e', script, '--', ...args], { ...(project.gh ? { NDEV_FLOW_GH: project.gh } : {}), ...extra })
 }
 test('status resolves the selected PR and refuses an unrelated PR without touching the record', () => {
   const p = project()
@@ -1539,6 +1547,46 @@ test('on enables a stopped workflow in the same state and gives the next step ag
   assert.equal(recordOf(p).off, undefined)
   assert.equal(recordOf(p).state, 'developing')
   assert.match(human.stdout, /Next: /)
+})
+
+test('off records the agent that ran it and never claims a human did', () => {
+  const p = project()
+  const fake = services(p)
+  const result = answer(cli(p, ['off'], fake))
+  assert.equal(recordOf(p).off.by, 'agent')
+  assert.equal(recordOf(p).off.reason, 'Disabled by the agent.')
+  assert.match(result.text, /Off for this issue, by the agent: Disabled by the agent\./)
+  assert.doesNotMatch(JSON.stringify(recordOf(p).off), /human/)
+})
+
+test('off keeps the reason it is given and records the agent beside it', () => {
+  const p = project()
+  const fake = services(p)
+  answer(cli(p, ['off', 'Pause for the demo'], fake))
+  assert.deepEqual({ ...recordOf(p).off, at: 0 }, { at: 0, reason: 'Pause for the demo', by: 'agent' })
+})
+
+test('off run in a terminal records the human', () => {
+  const p = project()
+  const fake = services(p)
+  const command = `import { runFlow } from ${JSON.stringify(new URL('../flow/cli.ts', import.meta.url))}; Object.defineProperty(process.stdin, 'isTTY', {value:true}); Object.defineProperty(process.stderr, 'isTTY', {value:true}); console.log(JSON.stringify(runFlow(['off'])))`
+  output(spawnSync(process.execPath, ['--input-type=module', '-e', command], { cwd: p.work, env: { ...env, ...fake }, encoding: 'utf8', input: '' }))
+  assert.equal(recordOf(p).off.by, 'human')
+  assert.equal(recordOf(p).off.reason, 'Disabled by the human.')
+})
+
+test('checkpoint refuses a PR that was merged without the new commits and names the follow-up PR path', () => {
+  const p = project()
+  const fake = services(p)
+  const merged = join(p.dir, 'merged-pr.json')
+  writeFileSync(merged, JSON.stringify({ number: 9, state: 'closed', merged: true }))
+  writeFileSync(join(p.work, 'next.txt'), 'late fix\n')
+  const before = git(p.work, 'rev-parse', 'HEAD')
+  const { message, repair } = refusal(cli(p, ['checkpoint', '--message', 'Late fix', '--file', 'next.txt'], { ...fake, REPAIR_PR: merged }), 1)
+  assert.match(message, /PR #9 is merged/)
+  assert.match(repair, /git switch -c <follow-up-branch>/)
+  assert.match(repair, /ndev flow repair --issue 7 --pr <new-pr>/)
+  assert.equal(git(p.work, 'rev-parse', 'HEAD'), before)
 })
 
 test('finished-interview runs the base check of light and heavy mode and returns a failed check for retry', () => {
