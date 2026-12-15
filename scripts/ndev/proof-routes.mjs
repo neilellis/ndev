@@ -12,6 +12,7 @@ const PAGES_SPECIAL = /^(_app|_document|_error|404|500)$/
 export function routeProblem(route) {
   if (typeof route !== 'string') return `the route ${JSON.stringify(route)} must be a string such as "/settings"`
   if (!route.startsWith('/') || route.startsWith('//')) return `the route ${JSON.stringify(route)} must start with "/" and name a path on the dev server, such as "/settings", not a URL`
+  if (route.includes('\\')) return `the route ${JSON.stringify(route)} has a backslash; use "/" for path segments`
   if (route.length > ROUTE_LIMIT) return `the route ${JSON.stringify(route.slice(0, 40))}… is longer than ${ROUTE_LIMIT} characters`
   if (/[\s\p{Cc}]/u.test(route)) return `the route ${JSON.stringify(route)} has a space or control character; encode it, such as %20`
   if (route.includes('#')) return `the route ${JSON.stringify(route)} has a "#"; give the path without the fragment`

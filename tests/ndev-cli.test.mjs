@@ -295,3 +295,16 @@ test('a fault report leaves the default branch of the project untouched', t => {
   assert.equal(f.git('log', '--oneline').split('\n').length, 1)
   assert.match(f.calls()[0], /-R neilellis\/ndev /)
 })
+
+test('wait help gives each option its range and default, the exit codes, and how to wait past 1200 seconds', () => {
+  for (const args of [['wait', '--help'], ['wait', 'agent', '--help']]) {
+    const help = run(args)
+    assert.equal(help.status, 0, help.stderr)
+    assert.match(help.stdout, /--timeout <seconds>.*0\.001 to 1200.*default 1200/)
+    assert.match(help.stdout, /checks, branch-ci and command.*up to 21600/)
+    assert.match(help.stdout, /--period <seconds>.*default 5/)
+    assert.match(help.stdout, /--attempts <n>.*from 1.*no limit/)
+    assert.match(help.stdout, /Exit codes: 0 .*satisfied.*1 .*failed.*2 .*invalid.*3 .*timed out.*run the same wait again.*4 .*cancelled/s)
+    assert.match(help.stdout, /longer than 1200 seconds.*run the same wait again/)
+  }
+})

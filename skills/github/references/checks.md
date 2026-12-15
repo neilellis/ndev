@@ -15,7 +15,9 @@ ndev wait checks <pr> [--period <seconds>] [--timeout <seconds>]
 
 - It reads the checks every 60 seconds inside itself, and each read spends GitHub quota. Do not poll from the agent.
 - Only the newest run of each check counts. A run that a newer run of the same check cancelled is not a failure.
-- It returns when every check on the current head has finished. No checks is not completion.
+- It returns when every check on the current head has finished and at least one of them ran. No checks, and only skipped checks, are not completion.
+- It also waits for the checks that ran on the PR's earlier commit, except the skipped ones, to start on the new head.
+- When the PR conflicts with its base, GitHub starts no pull-request workflow. The wait then exits 1 and names the conflict, with `ndev github merge-main --pr <n>` as the repair.
 - It exits 1 with each failed check and its log URL, and 3 on a timeout. The default timeout is 3600 seconds, at most 21600.
 
 ## Wait for CI on a branch

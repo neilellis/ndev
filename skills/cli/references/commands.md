@@ -27,7 +27,7 @@ Use the entrypoint's stage table for the normal sequence. These commands handle 
 | --- | --- |
 | `ndev flow status --issue <issue>` | Inspect the recorded state and next action, especially after compaction or a handoff. |
 | `ndev flow guide` | Read the full workflow instructions. |
-| `ndev flow start <issue> --short-name <slug>` | Claim or resume work on an existing issue. Use its returned worktree. |
+| `ndev flow start <issue> --short-name <slug>` | Claim or resume work on an existing issue. Use its returned worktree. A new start first reads the last build of the base from GitHub. When it failed, the answer starts with the failed runs: fix the base first, with a subagent. |
 | `ndev flow create <slug> --description-file <file>` | File an issue and start work when the request has no issue yet. |
 | `ndev flow repair --issue <issue> --pr <pr>` | Bind an isolated checkout to an existing open PR after satisfying the printed Git checks. It keeps the used review rounds, unless the earlier PR is a different one that is merged. |
 | `ndev flow hotfix <slug> --issue <issue>` | Enter the urgent-fix route only when the task authorizes that route. |
@@ -47,7 +47,7 @@ Use the entrypoint's stage table for the normal sequence. These commands handle 
 
 `finished-development` starts review and the dead-code sweep. Do not launch duplicate reviewers. `finished-review` needs the review, sweep rulings, and remember result. `finished-smoke --skipped` and `finished-review --waive-review` apply only where the workflow permits the specific omission. Never invent confirmation or evidence.
 
-After three review rounds no more reviews start. For a substantive finding, commit the fix and run `ndev flow authorise-review`. Then wait with `ndev wait agent dispatch:<id>` and run `finished-review`. It passes only in a clean worktree, when each of those reviewers succeeded, its chat has no gaps, and every line with `ndev-review-verdict` in its assistant messages is exactly `ndev-review-verdict: approve <full HEAD commit id>`. An objection that was read stays with the commit. A later commit needs a new authorisation. Do not message a reviewer about its verdict, and do not edit the worktree while it runs.
+After three review rounds no more reviews start. For a substantive finding, commit the fix and run `ndev flow authorise-review`. Status and the answer print the wait: `ndev wait agent dispatch:<id> --issue <n> --timeout 1200`. It prints the reviewer's report. When it exits 3, it timed out and the reviewer may still run: run the same wait again. Do not call `blocked` to ask for the authorisation. Then run `finished-review`. It passes only in a clean worktree, when each of those reviewers succeeded, its chat has no gaps, and every line with `ndev-review-verdict` in its assistant messages is exactly `ndev-review-verdict: approve <full HEAD commit id>`. An objection that was read stays with the commit. A later commit needs a new authorisation. Do not message a reviewer about its verdict, and do not edit the worktree while it runs.
 
 ## Requirement records
 
@@ -106,13 +106,13 @@ These commands go through the internal GitHub layer. It runs the `gh` command fi
 | `ndev wait url <url>` | The URL satisfies the wait's availability check. It does not prove the page works. |
 | `ndev wait command -- <executable> <args>` | A predicate command exits successfully. Keep arguments after `--` as data. Its timeout can be up to 21600 seconds. |
 | `ndev wait pr <target-pr> merged` | The target PR reaches the requested GitHub state. |
-| `ndev wait checks <pr>` | Every check on the PR's current head has finished. Only the newest run of each check counts. It exits 1 with each failed check and its log URL, and moves no workflow state. The default timeout is 3600 seconds, at most 21600. |
+| `ndev wait checks <pr>` | Every check on the PR's current head has finished. Only the newest run of each check counts. Skipped checks alone never pass, and the checks that ran on the PR's earlier commit must start on the head. It exits 1 with each failed check and its log URL, or with the conflict when the PR conflicts with its base and no workflow started, and moves no workflow state. The default timeout is 3600 seconds, at most 21600. |
 | `ndev wait branch-ci <branch>` | The newest head commit of the branch, such as `main`, has settled CI. It follows a new head when a merge cancels the runs of the old one, and counts only the newest run of each workflow. It returns each workflow's conclusion and URL, exits 1 with each failed workflow and its log URL, and moves no workflow state. The default timeout is 3600 seconds, at most 21600. |
 | `ndev wait issue closed <target-issue>` | The target issue reaches the requested state. Multiple targets are supported. |
 | `ndev wait state <target-issue> <state>` | Another issue's workflow reaches the named state. |
 | `ndev wait seconds <seconds>` | An intentional bounded delay is needed. |
 
-Use `--issue <caller-issue>` or `--pr <caller-pr>` to identify the waiting workflow, not the dependency. Common wait flags are `--timeout`, `--period`, and `--attempts`. GitHub waits require a period of at least 60 seconds. Default timeout is 1,200 seconds, and the most for other waits. A workflow record that is off or done does not hold or refuse a wait. `flow unblock` can cancel an active bound wait. When a session watcher owns the PR checks, follow it instead of adding another wait. Outside that setup, follow the CLI's instruction to use one blocking wait for the current PR.
+Use `--issue <caller-issue>` or `--pr <caller-pr>` to identify the waiting workflow, not the dependency. Common wait flags are `--timeout`, `--period`, and `--attempts`; `ndev wait --help` gives their ranges, defaults and the exit codes (3 means timed out: run the same wait again). GitHub waits require a period of at least 60 seconds. Default timeout is 1,200 seconds, and the most for other waits. A workflow record that is off or done does not hold or refuse a wait. `flow unblock` can cancel an active bound wait. When a session watcher owns the PR checks, follow it instead of adding another wait. Outside that setup, follow the CLI's instruction to use one blocking wait for the current PR.
 
 ## Coordinate an epic
 

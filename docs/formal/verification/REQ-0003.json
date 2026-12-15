@@ -1,0 +1,32 @@
+{
+  "requirement": "REQ-0003",
+  "checks": [
+    {
+      "name": "base branch last build check on flow start and create",
+      "run": [
+        "node",
+        "--test",
+        "--test-name-pattern",
+        "last build of main",
+        "scripts/export/tests/ndev-workflow.test.mjs"
+      ],
+      "files": [
+        "scripts/export/tests/ndev-workflow.test.mjs"
+      ],
+      "proof": "^ℹ pass [1-9]\\d*$"
+    }
+  ],
+  "judgement": {
+    "verdict": "no-counter-example",
+    "by": "Fresh Antigravity research subagent",
+    "evidence": "Verdict: `no-counter-example`\n\n### Files read\n- `/Users/neil/orca/workspaces/ndev/issue-342/scripts/export/flow/cli.ts` (all 2555 lines, focusing on `dispatchFlow` L2229–2273, `publicStart` L2072–2135, `baseBuild` L2139–2171, `leadWith` L2172–2176, `started` L777–834, `report` L718–730, `setUpPr` L738–767, `runBaseCheck` L360–374)\n- `/Users/neil/orca/workspaces/ndev/issue-342/scripts/github/gh.sh` (L1–780, focusing on `gh_first` L234–261 and `branch-runs` L684–711)\n- `/Users/neil/orca/workspaces/ndev/issue-342/scripts/export/tests/ndev-workflow.test.mjs` (L1–702, focusing on `services` fake `gh.sh` L158–176 and the base-build tests L418–495)\n\n### Cases tried\n1. **`ndev flow start` and `ndev flow create` on a new issue** (`cli.ts` L2261–2273, L2072–2135): Both route through `publicStart(..., false)`. When no existing `.neil-dev.issue-<n>.json` is found in any worktree (`existing` is falsy), `baseBuild(root, repo, base, issue)` is called (L2127) and its output is prepended via `leadWith` on both the Orca (`inOrca() && !result.workflow.direct`, L2132) and non-Orca (L2134) return paths.\n2. **Events and active workflow filtering** (`cli.ts` L2140, L2148, L2152; `gh.sh` L684–711): `baseBuild` queries `gh.sh branch-runs <base> --event push --event schedule --event workflow_dispatch`. `gh.sh` fetches workflows (`gh workflow list` with REST fallback) to mark `active: true|false` and fetches up to 100 runs per event (`gh run list` with REST fallback using `exclude_pull_requests=true`). `baseBuild` filters to `r.active && BUILD_EVENTS.includes(r.event)`, groups by `workflow_id`, sorts newest-first by `created_at`, and picks the newest completed run whose conclusion is not in `UNDECIDED` (`cancelled`, `skipped`, `neutral`, `stale`).\n3. **No local build or check run for the base-branch check** (`cli.ts` L2127–2128, L777–834, L360–374): `baseBuild` only calls `ghRun(..., ['branch-runs', ...])`. `started()` only fetches `origin/<base>` and checks file existence of check scripts; `runBaseCheck` is only called in `interview` (L1486) and `finishedInterview` (L1496). (When `setUpPr` is reached on a new worktree from `origin/<base>`, `rev-list --count origin/<base>..HEAD` is `0`, so `pre-push-check.sh` does not run either.)\n4. **Failed base-branch run(s)** (`cli.ts` L2143, L2157, L2164–2176): Any newest decided run with conclusion in `FAILED` (`failure`, `timed_out`, `startup_failure`, `action_required`) produces:\n   - First line of `text` (and first entry of `notes`): `The last build of <base> failed: <name> (<conclusion> at <sha7>): <url>...` naming each failed run with its URL (and any newer in-progress run's URL).\n   - Leading instruction in `Next:` and `next`: `Fix <base> before any other work on #<issue>... Otherwise give the fix to a subagent in its own worktree...`\n5. **GitHub unreadable or malformed JSON** (`cli.ts` L2148–2149; `gh.sh` L234–261, L696, L707): Any non-zero exit from `gh.sh branch-runs` (after both `gh` and REST fail) or JSON parse error is caught in `baseBuild`, returning `The last build of <base> is unknown: GitHub could not be read: ... Do not take <base> as green...`.\n6. **No finished run / only undecided or inactive runs / crowded 100-run window** (`cli.ts` L2150, L2158–2161):\n   - Empty runs, only queued/in-progress runs, only `UNDECIDED` runs, or only deleted/disabled workflows yield `decided.length === 0`, returning `The last build of <base> is unknown: no run on <base> has finished...`.\n   - If any event hits `RUN_WINDOW` (100) runs with no failures, it returns `The last build of <base> is unknown: the newest 100 <event> runs passed (...), but they can hide an older workflow...`, never reporting it as green.\n7. **Green base branch** (`cli.ts` L2162, L2172–2176): When all active workflows with decided runs passed and no event window is full, `baseBuild` returns `{ lines: ['The last build of <base> passed: <names>.'] }` with `first: undefined`, so `Next:` / `next` and the workflow start proceed unchanged.\n8. **Edge case checked — `ndev flow start <issue> --pr <pr>`** (`cli.ts` L2249–2260, L1987–2070): This path bypasses `publicStart` and `baseBuild`, going through `repairFlow` and `started`. However, `repairFlow` requires an already-existing open PR on GitHub closing `#<issue>` whose remote branch commits are already present, so it is repairing/attaching to an existing PR rather than starting work on a new issue.\n9. **Edge case checked — one workflow passed while another active workflow has only an in-progress or undecided run** (`cli.ts` L2153–2162): `decided` contains only workflows with a completed non-undecided run, so `baseBuild` reports the passed workflow(s). Since a run has finished and no completed run failed, this does not contradict the Statement.\n\n### What could not be judged from these files\n- `scripts/export/flow/public.ts` (argument parsing in `publicCli!.parse`, settings loading, and whether callers outside `cli.ts` alter `runFlow`'s output).\n- `scripts/github/lib.sh` (how `GH` and `gh_resolve_repo` execute `gh`).\n- `hooks/workflow/machine.ts` (exact `nextStep` / `afterStarted` behaviour).\n- Live `gh` CLI / GitHub REST API responses (the test suite stubs `gh.sh` via `NDEV_FLOW_GH`).\n- Whether the check test passes on this commit (no commands were run to respect the read-only-linked-files instruction).\n",
+    "commit": "4057e3123e3f49363d0b30dff80f3a11fc050fe8",
+    "covers": {
+      "statement": "sha256:6ccf066b028673cc2704a93be260c5dc5a1814be14304a41ab1d81329c6de25c",
+      "code scripts/export/flow/cli.ts": "sha256:0d016799b364c665412461c70f595e71926184892d886b86cc97a7090f6d37ad",
+      "code scripts/github/gh.sh": "sha256:8903b7506cfbd85a26584c376e4389d72d684288e9bd31d09d1374a48add2f77",
+      "checks": "sha256:2a0eb4cc013a0d97a7305a92db713a959aabe499fe7147714c61de42e251dfde",
+      "check test scripts/export/tests/ndev-workflow.test.mjs": "sha256:3f2537aa091eeb6f487055a38332c178c0f26486b9c83cded0a6ac7bafbebce4"
+    }
+  }
+}

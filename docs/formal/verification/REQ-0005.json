@@ -1,0 +1,30 @@
+{
+  "requirement": "REQ-0005",
+  "checks": [
+    {
+      "name": "requirements trace link preservation tests",
+      "run": [
+        "node",
+        "--test",
+        "scripts/requirements/tests/requirements.test.mjs"
+      ],
+      "files": [
+        "scripts/requirements/tests/requirements.test.mjs"
+      ],
+      "proof": "^ℹ pass [1-9]\\d*$"
+    }
+  ],
+  "judgement": {
+    "verdict": "no-counter-example",
+    "by": "Fresh Antigravity research subagent",
+    "evidence": "`no-counter-example`\n\n### What I read\n- `scripts/requirements/requirements.mjs` (full file; specifically `PULL_URL` / `ISSUE_URL` / `TRACE_LINK` at lines 49-51, `sectionBody` at lines 123-130, `setField` at lines 204-227, `urlNumber` / `numberList` / `unparsedLinks` / `shellWord` / `refuseUnparsedLinks` / `linkFields` / `syncRecord` / `sync` at lines 1274-1318, `decisionLinks` at lines 1382-1392, `traces` at lines 1651-1665, `link` / `appendTrace` / `appendLines` at lines 1692-1733, `fileLinks` at lines 1764-1774, and `runRequirements` command dispatch at lines 2196-2240)\n- `scripts/requirements/tests/requirements.test.mjs` (specifically `link`, `issues and prs`, `file`, and `decision records` test suites, including lines 1112-1199 and 2167-2283)\n\n### Cases tried\n1. **All commands that add to `## Trace`**: Checked `runRequirements` (lines 2196-2240) and all callers of `appendLines` / `appendTrace`. Only `link`, `file` (`fileLinks`), and `decision` (`decisionLinks`) add to `## Trace`; all three go through `appendTrace` -> `appendLines(entry, \"Trace\", wanted, { unique: true, again })`.\n2. **Preservation of existing valid Issue and PR links**: In `appendLines` (lines 1716-1732), `body` preserves every existing line in `## Trace` (stripping only leading/trailing blank lines) and appends only `added`. Then `linkFields(read(entry))` recomputes front matter `issues` and `prs` from all valid `ISSUE_URL` / `PULL_URL` links in `Trace` (plus `PULL` links in `Source text`), and `setField` writes them without altering `Trace`. Works for both LF and CRLF line endings, and preserves blank lines between existing Trace entries.\n3. **Unparsed Issue / PR links (not full URLs)**: Tested short forms (`- Issue: #91`, `- PR: #92`), wrong kind (`- Issue: https://.../pull/12`, `- PR: https://.../issues/5`), non-HTTPS (`http://...`), trailing text or fragments (`https://.../issues/5 (closed)`), markdown links (`[o/r#5](https://...)`), leading indentation, and multiple bad lines at once. `traces` matches each via `line.trim().match(TRACE_LINK)` and `unparsedLinks` flags every entry failing `ISSUE_URL` / `PULL_URL`.\n4. **No writes on refusal, naming each line and the repair**: `refuseUnparsedLinks(record, again)` runs at line 1712 before `writeFileSync` (line 1726) and before the `!added.length` early return (line 1715), so nothing is written even if the requested addition is already present. The thrown `Failure` names every unparsed line (JSON-quoted) and names the repair: rewriting each as a full URL (`https://<host>/<owner>/<repo>/issues/<n>` or `https://<host>/<owner>/<repo>/pull/<n>`) and re-running the exact command (`again`, with `shellWord` quoting on file/decision/prs arguments).\n5. **Missing `## Trace` or invalid front matter**: Checked before writing (lines 1711 and 1719); throws `Failure` without modifying the file.\n6. **Empty `- Issue:` / `- PR:` lines**: `line.trim()` turns `\"- Issue: \"` into `\"- Issue:\"`, which does not match `TRACE_LINK`; it carries no link value and is left untouched in `body`.\n\n### What could not be judged from these files\n- Whether any command or script outside `scripts/requirements/requirements.mjs` (for example in `verify.mjs`, `models.mjs`, `related.mjs`, or other `scripts/` modules) adds to a record's `Trace`.\n- Test helper implementation in `scripts/requirements/tests/records.mjs` and actual runtime execution of the test suite (only static reading of the two linked files was performed).\n",
+    "commit": "04c0897143436ac506855427a4fe30c8e1db70b9",
+    "covers": {
+      "statement": "sha256:faf138d332c34c549d8267f2a1f0b537e94f73d127de1643540dc4b09d0812a3",
+      "code scripts/requirements/requirements.mjs": "sha256:bf3e5db52dc406ef5db262e566b9f597bd6d06c449800d157d06ac4f9153fdc4",
+      "code scripts/requirements/tests/requirements.test.mjs": "sha256:bc7a55747b63c663cc0b1af2a6fd804c839026e692ab2af4f6eac9c5eada7268",
+      "checks": "sha256:9762fad2ab35640f9d005a1b5e15acf078381f213b06e10c2db1566f953a1ddb",
+      "check test scripts/requirements/tests/requirements.test.mjs": "sha256:bc7a55747b63c663cc0b1af2a6fd804c839026e692ab2af4f6eac9c5eada7268"
+    }
+  }
+}

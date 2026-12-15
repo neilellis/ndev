@@ -1,0 +1,31 @@
+{
+  "requirement": "REQ-0006",
+  "checks": [
+    {
+      "name": "ndev wait checks settlement tests",
+      "run": [
+        "node",
+        "--test",
+        "tests/ndev-wait-checks.test.mjs"
+      ],
+      "files": [
+        "tests/ndev-wait-checks.test.mjs"
+      ],
+      "proof": "^ℹ pass [1-9]\\d*$"
+    }
+  ],
+  "judgement": {
+    "verdict": "no-counter-example",
+    "by": "Fresh Antigravity research subagent",
+    "evidence": "no-counter-example\n\n### What I read\n- `scripts/ndev/checks.mjs` (lines 1–127)\n- `scripts/ndev/waits.mjs` (lines 1–448)\n- `tests/ndev-wait-checks.test.mjs` (lines 1–244)\n\n### Cases tried\n1. **Non-final checks holding the wait (`CheckRun` and `StatusContext`)**:\n   - Checked `isRunning` (`checks.mjs:6`), `newestRuns` (`checks.mjs:8-23`), and `settleChecks` (`checks.mjs:41,48`).\n   - Any `CheckRun` with `status !== 'COMPLETED'` (e.g. `QUEUED`, `IN_PROGRESS`, `WAITING`, `PENDING`, `REQUESTED`) and any `StatusContext` with `state` in `PENDING` or `EXPECTED` sets `running = true` and returns `{ satisfied: false }`, holding the wait.\n   - When both a completed run and a queued/pending run exist for the same `(kind, workflowName, label)` key—regardless of array order or a zero/`0001-...` `startedAt`—`newestRuns` (`checks.mjs:19`) prefers `running && !seen.running`, so the non-final check always holds the wait.\n   - `CheckRun` and `StatusContext` with the same name use distinct `kind` prefixes (`run` vs `status`), so a passing `CheckRun` cannot mask a pending `StatusContext` (or vice versa).\n2. **Failed or non-passing final states**:\n   - Any non-running check whose `conclusion` is not in `['SUCCESS', 'NEUTRAL', 'SKIPPED']` (including `FAILURE`, `CANCELLED`, `TIMED_OUT`, `ACTION_REQUIRED`, `STALE`, `STARTUP_FAILURE`, `ERROR`, or empty/missing conclusion) enters `failed` (`checks.mjs:42`) and throws `CliError(1)` (`checks.mjs:49-54`), never returning success.\n   - If both a running check and a failed check exist, `running.length` holds the wait until no checks are running, then fails.\n3. **Empty rollup or all-skipped checks**:\n   - Empty `statusCheckRollup` (`!all.length`) or only `SKIPPED` checks (`!ran.length`, `checks.mjs:72-76`) sets `problem`, returning `{ satisfied: false }` (or throwing conflict if `CONFLICTING`), never returning success.\n4. **Earlier-commit non-skipped checks**:\n   - `waits.mjs:292-314` runs `settleChecks(number, pr)` first, and only when that passes fetches the head's parent commits (up to 3 steps while earlier checks are empty/all-skipped) via `commits/{sha}`, `commits/{sha}/check-runs?per_page=100`, and `commits/{sha}/status`, caching by `headRefOid` so a new head commit triggers a fresh lookup.\n   - `earlierCheckNames` (`checks.mjs:87-105`) excludes `conclusion === 'skipped'`, counts distinct `check_suite.id` values per check run `name`, and includes every `StatusContext` context from `statusFound.statuses`. If `total_count > check_runs.length` or the API payload is malformed, it throws `CliError(1)` instead of passing.\n   - `settleChecks` (`checks.mjs:55-71`) counts non-skipped checks on the head by `(kind, label)` and treats any count below expected as `missing`, setting `problem` and holding the wait.\n5. **Merge conflict with base when no check could start**:\n   - When `pr.mergeable === 'CONFLICTING'` and `problem` is non-empty (no checks on head, only skipped checks on head, or earlier non-skipped checks missing on head), `settleChecks` (`checks.mjs:77-82`) throws `CliError(1)` with the conflict message and `ndev github merge-main --pr <number>` repair, which `runWait` (`waits.mjs:433-437`) rethrows as a failure and never as a pass.\n   - If `pr.mergeable` is initially `UNKNOWN` while GitHub computes mergeability and no checks have started, `settleChecks` returns `{ satisfied: false }` and polls until either checks start or `CONFLICTING` is reported.\n6. **Wait loop termination (`waits.mjs:421-432`)**:\n   - `runWait` only returns `outcome: 'satisfied'` when `last.satisfied` is truthy and the abort signal has not fired; exhausting `--attempts` or `--timeout` throws `CliError(3)`.\n\n### What I could not judge from these files\n- CLI argument routing from `bin/ndev` into `runWait(['checks', ...])` and how `CliError` exit codes and `repair` text are formatted/printed to the caller (in `bin/ndev` and `scripts/ndev/common.mjs`).\n- `argsFor`, `checked`, `gitWorkspace`, `readObject`, and `readProject` implementations (`scripts/ndev/common.mjs`, `scripts/ndev/project.mjs`).\n- Actual `gh pr view` / `gh api` GraphQL and REST field shapes returned by GitHub in production (e.g., whether `statusCheckRollup` can truncate beyond 100 items or whether `startedAt` on a completed `STARTUP_FAILURE`/`CANCELLED` re-run could be `0001-01-01T00:00:00Z` after an earlier `SUCCESS` run of the same `(workflowName, name)` on the same head commit—note that `checks.mjs:16,19` would rank a completed run with zero `startedAt` behind an older completed run with a non-zero `startedAt`, though this is about failure-vs-pass ordering of two completed runs rather than the settlement conditions in REQ-0006).\n",
+    "commit": "4057e3123e3f49363d0b30dff80f3a11fc050fe8",
+    "covers": {
+      "statement": "sha256:67e91ce291775179d433f326a35b01dba94e8828eaf391d99cb11064bb95adc4",
+      "code scripts/ndev/checks.mjs": "sha256:0c41e3f50b7579fd79de2dc238c7387f11cf1ffa17715abe9df97bf158ae9d72",
+      "code scripts/ndev/waits.mjs": "sha256:55f90d42a5849c86950684a76959245f94b8024a4f40d5aecbe560887a885709",
+      "code tests/ndev-wait-checks.test.mjs": "sha256:b810600e296a18f36258c670cb5983e2df22d5515eb995f40e5263c55549c7af",
+      "checks": "sha256:5570ba84d7b75cebb3d3d0945c6425839308d9efaeb515bb4f4b61704ff3c44b",
+      "check test tests/ndev-wait-checks.test.mjs": "sha256:b810600e296a18f36258c670cb5983e2df22d5515eb995f40e5263c55549c7af"
+    }
+  }
+}
