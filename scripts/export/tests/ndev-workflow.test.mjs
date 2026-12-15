@@ -41,9 +41,17 @@ function project() {
   const workflow = { issue: 7, repo: 'test/project', root: work, branch: 'feature', base: 'main', prs: [9], mode: 'light', steering: 'auto', state: 'developing', baseCheck: { exitCode: 0 }, noChecks: true, evidence: {}, history: [], followUps: [], migrations: [], attempts: 0, nudges: { count: 0 }, rev: 1 }
   const file = join(work, '.neil-dev.issue-7.json')
   writeFileSync(file, JSON.stringify({ version: 1, issue: 7, workflow }))
-  const checkpoint = (extra = {}) => run(work, process.execPath, [source, 'checkpoint', '--issue', '7', '--message', 'Second feature change', '--files', 'next.txt'], extra)
+  const gh = join(dir, 'fake-gh.sh')
+  writeFileSync(gh, `#!/bin/sh
+case "$1" in
+  pr-read) echo '{"number":9,"state":"open","merged":false,"head":{"ref":"feature"},"base":{"ref":"main"}}' ;;
+  *) echo "unexpected gh: $*" >&2; exit 9 ;;
+esac
+`)
+  chmodSync(gh, 0o755)
+  const checkpoint = (extra = {}) => run(work, process.execPath, [source, 'checkpoint', '--issue', '7', '--message', 'Second feature change', '--files', 'next.txt'], { NDEV_FLOW_GH: gh, ...extra })
   writeFileSync(join(work, 'next.txt'), 'next\n')
-  return { dir, origin, work, checkpoint, file }
+  return { dir, origin, work, checkpoint, file, gh }
 }
 function rebase(work) {
   git(work, 'switch', '-q', 'main')
@@ -111,7 +119,7 @@ test('a checkpoint refuses an unrelated staged path before committing', () => {
 
 function flow(project, args, extra = {}) {
   const script = `import * as flow from ${JSON.stringify(new URL('../flow/cli.ts', import.meta.url))}; try { console.log(JSON.stringify(flow.runFlow(process.argv.slice(1)))) } catch (error) { console.error([error.message, error.repair].filter(Boolean).join(" Repair: ")); process.exitCode = error.code || 1 }`
-  return run(project.work, process.execPath, ['--input-type=module', '-e', script, '--', ...args], extra)
+  return run(project.work, process.execPath, ['--input-type=module', '-e', script, '--', ...args], { ...(project.gh ? { NDEV_FLOW_GH: project.gh } : {}), ...extra })
 }
 test('status resolves the selected PR and refuses an unrelated PR without touching the record', () => {
   const p = project()

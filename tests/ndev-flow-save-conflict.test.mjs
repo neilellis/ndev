@@ -143,8 +143,16 @@ if [ -e "$dir/exit" ]; then echo ended > "$NDEV_TEST_STATE/ended-during-push"; f
 exit 0
 `)
   chmodSync(hook, 0o755)
+  const gh = join(state, 'fake-gh.sh')
+  writeFileSync(gh, `#!/bin/sh
+case "$1" in
+  pr-read) echo '{"number":5,"state":"open","merged":false,"head":{"ref":"feat"},"base":{"ref":"main"}}' ;;
+  *) echo "unexpected gh: $*" >&2; exit 9 ;;
+esac
+`)
+  chmodSync(gh, 0o755)
   writeFileSync(join(work, '.neil-dev.issue-12.json'), JSON.stringify({ version: 1, issue: 12, rounds: [], workflow: { issue: 12, root: work, repo: 'o/r', base: 'main', branch: 'feat', prs: [5], mode: 'light', steering: 'auto', state: 'developing', evidence: {}, history: [], followUps: [], migrations: [], attempts: 0, nudges: { count: 0 }, rev: 1, baseCheck: { exitCode: 0 } } }))
-  const checkpoint = file => spawnSync(ndev, ['flow', 'checkpoint', '--issue', '12', '--message', `Add ${file}`, '--file', file], { cwd: work, encoding: 'utf8', env: { ...process.env, ...identity, NDEV_TEST_STATE: state, NDEV_FLOW_PUSH_MS: '1000' } })
+  const checkpoint = file => spawnSync(ndev, ['flow', 'checkpoint', '--issue', '12', '--message', `Add ${file}`, '--file', file], { cwd: work, encoding: 'utf8', env: { ...process.env, ...identity, NDEV_TEST_STATE: state, NDEV_FLOW_PUSH_MS: '1000', NDEV_FLOW_GH: gh } })
   return { work, state, checkpoint }
 }
 
