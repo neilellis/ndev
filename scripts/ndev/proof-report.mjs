@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -57,9 +57,29 @@ function checkProblems(check, entry, planned, found) {
   return problems
 }
 
+const OUTCOMES = ['shot', 'refused', 'failed']
+const isList = value => Array.isArray(value) && value.every(entry => typeof entry === 'string')
+
+function snapshotProblems(snapshots) {
+  if (!Array.isArray(snapshots)) return ['"snapshots" must be a list of snapshot requests']
+  return snapshots.flatMap((entry, index) => {
+    const at = `"snapshots[${index}]`
+    if (!isObject(entry)) return [`${at}" must be an object`]
+    const problems = []
+    if (!Number.isInteger(entry.call)) problems.push(`${at}.call" must be a whole number`)
+    if (typeof entry.server !== 'string') problems.push(`${at}.server" must be a string`)
+    for (const key of ['routes', 'viewports', 'schemes']) if (!isList(entry[key])) problems.push(`${at}.${key}" must be a list of strings`)
+    if (typeof entry.reason !== 'string') problems.push(`${at}.reason" must be a string`)
+    if (!OUTCOMES.includes(entry.outcome)) problems.push(`${at}.outcome" is ${JSON.stringify(entry.outcome)}; it must be one of ${OUTCOMES.join(', ')}`)
+    if (entry.outcome !== 'shot' && typeof entry.error !== 'string') problems.push(`${at}.error" must say why the request was ${entry.outcome}`)
+    return problems
+  })
+}
+
 export function verdictProblems(verdict, plan, evidence) {
   if (!isObject(verdict)) return ['the verdict must be a JSON object { "head", "checks" }']
-  const problems = Object.keys(verdict).filter(key => !['head', 'summary', 'checks'].includes(key)).map(key => `"${key}" is not a verdict key; the keys are head, summary, checks`)
+  const problems = Object.keys(verdict).filter(key => !['head', 'summary', 'checks', 'snapshots'].includes(key)).map(key => `"${key}" is not a verdict key; the keys are head, summary, checks, snapshots`)
+  if (verdict.snapshots !== undefined) problems.push(...snapshotProblems(verdict.snapshots))
   if (verdict.head !== plan.head) problems.push(`"head" is ${verdict.head}, and the plan is for ${plan.head}`)
   if (verdict.summary !== undefined && typeof verdict.summary !== 'string') problems.push('"summary" must be a string')
   if (!isObject(verdict.checks)) return [...problems, '"checks" must be an object of checks, such as { "code": { "state": "pass" } }']
@@ -94,6 +114,14 @@ function rowsOf(plan, verdict) {
   })
 }
 
+function snapshotRows(snapshots) {
+  const outcome = entry => entry.outcome === 'shot' ? `shot: ${entry.cells} cells, ${entry.findings} findings` : `${entry.outcome}: ${entry.error}`
+  return [
+    '', 'Snapshots chosen:', '', '| Server | Routes | Cells | Reason | Outcome |', '|---|---|---|---|---|',
+    ...snapshots.map(entry => `| ${cell(entry.server || '-')} | ${cell(entry.routes.join(', ') || '-')} | ${cell(`${entry.viewports.join(', ')} × ${entry.schemes.join(', ')}`)} | ${cell(entry.reason || '-')} | ${cell(outcome(entry))} |`),
+  ]
+}
+
 function bodyOf(plan, verdict, rows, grid) {
   const detail = row => cell([row.reason, row.evidence.map(cite).join('; ')].filter(Boolean).join(': ') || '-')
   const lines = [MARKER, `## Proof of ${plan.head.slice(0, 12)}`, '']
@@ -102,6 +130,7 @@ function bodyOf(plan, verdict, rows, grid) {
   else if (verdict?.summary) lines.push(safe(verdict.summary.trim()).slice(0, CELL_LIMIT * 2), '')
   lines.push('| | Check | State | Detail |', '|---|---|---|---|')
   for (const row of rows) lines.push(`| ${LETTERS[row.check]} | ${NAMES[row.check]} | ${SHOWN[row.state]} | ${detail(row)} |`)
+  if (verdict?.snapshots?.length > 0) lines.push(...snapshotRows(verdict.snapshots))
   lines.push('', `Tier: **${plan.tier}**: ${plan.reasons.join('; ')}. Base ${plan.base}, settings from ${plan.settings}.`)
   const body = lines.join('\n')
   if (!grid) return body
@@ -149,6 +178,16 @@ function postCheckRun(slug, plan, conclusion, body) {
   }
 }
 
+function summariseSkip(plan) {
+  const file = process.env.GITHUB_STEP_SUMMARY
+  if (!file) return
+  appendFileSync(file, [
+    '## ndev proof skipped', '',
+    `Proof skipped ${plan.head.slice(0, 12)}: ${plan.skip.reason}.`, '',
+    'This job ends green because a skip is not a fault, but a skip is not a pass. The check run `ndev proof` holds the result, with the conclusion skipped. Require the check run `ndev proof`, not this job.', '',
+  ].join('\n'))
+}
+
 export function report(root, values) {
   const repair = 'ndev proof report --help'
   if (Boolean(values.pr) === Boolean(values.local)) throw new CliError(2, 'Give --pr <n> or --local, not both and not neither.', { repair })
@@ -177,6 +216,7 @@ export function report(root, values) {
     comment = postComment(slug, Number(values.pr), body)
     checkRun = postCheckRun(slug, plan, conclusion, body)
   }
+  if (plan.skip && checkRun) summariseSkip(plan)
   const states = rows.map(row => `${row.check} ${row.state}`).join(', ')
   const posted = comment ? ` Comment ${comment.action}: ${comment.url}. Check run: ${checkRun.url}.` : ' Nothing was posted (--local).'
   const result = { head: plan.head, conclusion, checks: Object.fromEntries(rows.map(({ check, ...row }) => [check, row])), comment, checkRun, body }

@@ -538,6 +538,14 @@ test('a worktree with issue files and no worktree file still shows its workflows
   await ui.unmount()
 })
 
+test('a skipped check shows who skipped it from its text, and adds no "by the human" mark', async ($, on) => {
+  world(on, {}, WT, issueFiles({ ...fullIssue, evidence: { checks: { sha: 'abcdef1234567', text: 'skipped by the agent: the runner is down', byHuman: true } } }))
+  const ui = await start($)
+  expect(await ui.find({ type: 'Text', text: /skipped by the agent: the runner is down/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /by the human/ })).toBeFalsy()
+  await ui.unmount()
+})
+
 test('every field of an issue record shows, and each resource in it is one click away', async ($, on) => {
   world(on, {}, WT, issueFiles(fullIssue))
   const ui = await start($)
