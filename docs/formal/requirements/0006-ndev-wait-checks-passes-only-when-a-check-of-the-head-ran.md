@@ -1,5 +1,5 @@
 ---
-id: REQ-0003
+id: REQ-0006
 title: ndev wait checks passes only when a check of the head ran
 status: Proposed
 origin: explicit

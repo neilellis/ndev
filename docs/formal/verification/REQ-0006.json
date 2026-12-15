@@ -1,0 +1,17 @@
+{
+  "requirement": "REQ-0006",
+  "checks": [
+    {
+      "name": "ndev wait checks settlement tests",
+      "run": [
+        "node",
+        "--test",
+        "tests/ndev-wait-checks.test.mjs"
+      ],
+      "files": [
+        "tests/ndev-wait-checks.test.mjs"
+      ],
+      "proof": "^ℹ pass [1-9]\\d*$"
+    }
+  ]
+}
