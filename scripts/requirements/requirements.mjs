@@ -1274,6 +1274,18 @@ const sourceCurrent = (record) => JSON.stringify(record.data.source) === JSON.st
 const urlNumber = (url) => Number(url.match(/\/(\d+)$/)[1]);
 const numberList = (urls, form) => [...new Set([...urls].filter((url) => form.test(url)).map(urlNumber))].sort((a, b) => a - b);
 
+function unparsedLinks(record) {
+  const { linkedPrs, issues } = traces(record);
+  return [...[...issues].filter((url) => !ISSUE_URL.test(url)).map((url) => `- Issue: ${url}`), ...[...linkedPrs].filter((url) => !PULL_URL.test(url)).map((url) => `- PR: ${url}`)];
+}
+
+const shellWord = (word) => (/^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`);
+
+function refuseUnparsedLinks(record, again) {
+  const bad = unparsedLinks(record);
+  if (bad.length) throw new Failure(`${record.id} has trace links that are not full URLs, so nothing is written: ${bad.map((line) => JSON.stringify(line)).join(", ")}. Rewrite each as a full URL, https://<host>/<owner>/<repo>/issues/<n> or https://<host>/<owner>/<repo>/pull/<n>, then run: ${again}`);
+}
+
 function linkFields(record) {
   const { prs, issues } = traces(record);
   return { issues: numberList(issues, ISSUE_URL), prs: numberList(prs, PULL_URL) };
@@ -1284,6 +1296,7 @@ const synced = (record) => sourceCurrent(record) && numbersCurrent(record.data.i
 
 function syncRecord(entry) {
   const record = read(entry);
+  refuseUnparsedLinks(record, `${SCRIPT} sync ${record.id}`);
   const value = sourceField(record);
   const { issues, prs } = linkFields(record);
   setField(entry, "source", value);
@@ -1373,7 +1386,7 @@ function decisionLinks(root, id, paths) {
   const files = new Set(trackedFiles(root));
   const untracked = paths.filter((rel) => !files.has(rel));
   if (untracked.length) throw new Failure(untracked.map((rel) => `"${rel}" is not a tracked file. git add it first.`).join("\n"));
-  const added = appendTrace(entry, paths.map((rel) => `- ${decisionKind(rel)}: ${rel}`));
+  const added = appendTrace(entry, paths.map((rel) => `- ${decisionKind(rel)}: ${rel}`), `${SCRIPT} decision ${id} ${paths.map(shellWord).join(" ")}`);
   if (!added.length) return `${id} already lists ${paths.join(", ")}\n`;
   return `${entry.rel}: ${added.join(", ")}\n`;
 }
@@ -1686,16 +1699,17 @@ function link(root, id, url, options) {
     issues.push(...pr.issues);
   }
   if (options.issue) issues.push(options.issue);
-  const added = appendTrace(entry, [`- PR: ${url}`, ...issues.map((issue) => `- Issue: ${issue}`)]);
+  const added = appendTrace(entry, [`- PR: ${url}`, ...issues.map((issue) => `- Issue: ${issue}`)], `${SCRIPT} link ${id} ${url}${options.prs ? ` --prs ${shellWord(options.prs)}` : ""}${options.issue ? ` --issue ${options.issue}` : ""}`);
   if (!added.length) return `${id} already links ${url}${issues.length ? " and the issues it closes" : ""}\n`;
   return `${entry.rel}: ${added.join(", ")}\n`;
 }
 
-const appendTrace = (entry, wanted) => appendLines(entry, "Trace", wanted, { unique: true });
+const appendTrace = (entry, wanted, again) => appendLines(entry, "Trace", wanted, { unique: true, again });
 
-function appendLines(entry, name, wanted, { unique }) {
+function appendLines(entry, name, wanted, { unique, again }) {
   const record = read(entry);
   if (!record.front.data) throw new Failure(`${entry.rel} has no valid front matter, so the ${name} cannot change. Run: ${SCRIPT} check`);
+  if (name === "Trace") refuseUnparsedLinks(record, again);
   const held = (record.sections[name] ?? "").split("\n").map((line) => line.trim());
   const added = unique ? wanted.filter((line, i, all) => !held.includes(line) && all.indexOf(line) === i) : wanted;
   if (!added.length) return added;
@@ -1754,7 +1768,7 @@ function fileLinks(root, id, patterns) {
   const files = trackedFiles(root);
   const empty = patterns.filter((pattern) => !files.some((file) => filePattern(pattern).test(file)));
   if (empty.length) throw new Failure(empty.map((pattern) => `"${pattern}" matches no tracked file. Check the path, and git add a new file first.`).join("\n"));
-  const added = appendTrace(entry, patterns.map((pattern) => `- File: ${pattern}`));
+  const added = appendTrace(entry, patterns.map((pattern) => `- File: ${pattern}`), `${SCRIPT} file ${id} ${patterns.map(shellWord).join(" ")}`);
   if (!added.length) return `${id} already lists ${patterns.join(", ")}\n`;
   return `${entry.rel}: ${added.join(", ")}\n`;
 }

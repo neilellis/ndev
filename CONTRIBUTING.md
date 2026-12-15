@@ -15,6 +15,8 @@ This repository holds the ndev CLI, installer, skills, scripts, and retained Cla
 
 Run `npm test` for the native CLI and installer tests. It runs every `*.test.mjs` file that git tracks, except the files in `scripts/test/exceptions.json`. Each exception gives the reason and the command that runs it. A new test file runs when you `git add` it.
 
+The `test` job of `.github/workflows/ndev.yml` splits `npm test` into three shards that run on three runners at once (`npm test -- --test-shard=<n>/3`). Node gives each tracked test file to exactly one shard. The job prints the runner's CPU model first, because hosted runners differ in speed by up to 1.5 times on the same tests.
+
 The retained SDK suite is every tracked `*.test.ts` and `*.test.tsx` file. The `sdk` job of `.github/workflows/ndev.yml` runs it with `node scripts/test/sdk.mjs`. The runtime is the `claude` binary, which runs `claude plugin test .` without a model call or a login. `scripts/test/sdk-runtime.json` pins its npm package and version. To run the suite here:
 
 ```
