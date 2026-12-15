@@ -163,7 +163,7 @@ ndev flow on [--project]
 
 ## `wait`
 
-Place wait options (`--issue <n>`, `--pr <n>`, `--period <seconds>`, `--attempts <n>`, `--timeout <seconds>`) before the first positional argument or before `--`. Default cap is 20 minutes (6 hours for `command`, `checks` and `branch-ci`).
+Place wait options (`--issue <n>`, `--pr <n>`, `--period <seconds>`, `--attempts <n>`, `--timeout <seconds>`) before the first positional argument or before `--`. Default cap is 20 minutes (6 hours for `command`, `checks` and `branch-ci`). `ndev wait --help` gives each option's range and default and the exit codes: 0 satisfied, 1 failed, 2 invalid arguments, 3 timed out (the condition may still come, so run the same wait again), 4 cancelled. To wait longer than 1200 seconds for an agent, run the same wait again each time it exits 3. A wait for an agent that finished prints its last report.
 
 ```text
 ndev wait agent <dispatch-id|session-id>
