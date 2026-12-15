@@ -1,0 +1,17 @@
+{
+  "requirement": "REQ-0007",
+  "checks": [
+    {
+      "name": "triage worker terminal release and cap tests",
+      "run": [
+        "node",
+        "--test",
+        "tests/ndev-triage.test.mjs"
+      ],
+      "files": [
+        "tests/ndev-triage.test.mjs"
+      ],
+      "proof": "^ℹ pass [1-9]\\d*$"
+    }
+  ]
+}

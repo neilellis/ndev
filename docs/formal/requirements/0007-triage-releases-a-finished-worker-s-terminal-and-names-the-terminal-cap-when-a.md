@@ -1,20 +1,21 @@
 ---
-id: REQ-0003
+id: REQ-0007
 title: "Triage releases a finished worker's terminal and names the terminal cap when a worker cannot start"
 status: Proposed
 origin: explicit
 level: normal
 type: operational
-section: ""
+section: Workflow
 date: 2026-12-10
-source: []
+source: https://github.com/neilellis/ndev/issues/340
 author:
   - Neil Ellis
 decided_by: ""
 verification: unassigned
 issues:
   - 340
-prs: []
+prs:
+  - 369
 ---
 
 ## Statement
@@ -36,11 +37,10 @@ Orca caps terminals at 256. A finished worker that keeps its terminal fills the 
 - File: scripts/ndev/triage.mjs
 - File: tests/ndev-triage.test.mjs
 - Issue: https://github.com/neilellis/ndev/issues/340
+- PR: https://github.com/neilellis/ndev/pull/369
 
 ## Notes
 
 ## Log
-
-- 2026-12-10: Created.
 
 - 2026-12-10: Created.
