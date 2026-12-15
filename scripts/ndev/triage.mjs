@@ -398,10 +398,9 @@ function verifyRetry(root, state, group, previousDispatch = group.dispatchId) {
 
 const terminalCap = 256
 function terminalCapNote(root, state, message) {
-  if (!/terminal/i.test(message)) return
   const host = state.remote?.id || state.host
   let census
-  try { census = orca(root, host, ['terminal', 'list']) } catch (error) { return { text: ` Orca terminal usage could not be read: ${error.message}` } }
+  try { census = orca(root, host, ['terminal', 'list']) } catch (error) { return /terminal/i.test(message) ? { text: ` Orca terminal usage could not be read: ${error.message}` } : undefined }
   const used = census.totalCount
   if (!Number.isInteger(used) || used < terminalCap) return
   return {
