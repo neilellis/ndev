@@ -49,6 +49,19 @@ test('runs the listed files and keeps the exit status of a failure', t => {
   assert.match(bad.stdout, /ℹ fail 1\n/)
 })
 
+test('the shards of a run together run each tracked test file once', t => {
+  const names = ['alpha', 'bravo', 'charlie', 'delta', 'echo']
+  const named = name => `import { test } from 'node:test'\ntest('${name}', () => {})\n`
+  const root = project(t, Object.fromEntries(names.map(name => [`tests/${name}.test.mjs`, named(name)])))
+  const ran = [1, 2, 3].map(shard => {
+    const out = run(root, '--test-reporter=spec', `--test-shard=${shard}/3`)
+    assert.equal(out.status, 0, out.stdout + out.stderr)
+    return [...out.stdout.matchAll(/^✔ (\w+) \(/gm)].map(found => found[1])
+  })
+  assert.ok(ran.every(shard => shard.length), `a shard ran no test: ${JSON.stringify(ran)}`)
+  assert.deepEqual(ran.flat().sort(), names)
+})
+
 test('fails an exception with no reason, and one that names no tracked test file', t => {
   const noReason = run(project(t, { 'tests/a.test.mjs': PASS }, [{ path: 'tests/a.test.mjs', reason: ' ' }]), '--list')
   assert.equal(noReason.status, 1)
