@@ -1,0 +1,32 @@
+{
+  "requirement": "REQ-0003",
+  "checks": [
+    {
+      "name": "base branch last build check on flow start and create",
+      "run": [
+        "node",
+        "--test",
+        "--test-name-pattern",
+        "last build of main",
+        "scripts/export/tests/ndev-workflow.test.mjs"
+      ],
+      "files": [
+        "scripts/export/tests/ndev-workflow.test.mjs"
+      ],
+      "proof": "^ℹ pass [1-9]\\d*$"
+    }
+  ],
+  "judgement": {
+    "verdict": "no-counter-example",
+    "by": "Fresh Antigravity research subagent",
+    "evidence": "Verdict: `no-counter-example`\n\n### What I read\n- `scripts/export/flow/cli.ts` (`dispatchFlow`, `publicStart`, `baseBuild`, `leadWith`, `started`, `report`, `repairFlow`, `setUpPr`)\n- `scripts/github/gh.sh` (`branch-runs`, `gh_first`, read-only command list)\n- `scripts/export/tests/ndev-workflow.test.mjs` (lines 1–702, including both `last build of main` tests at lines 418–495)\n\n### Cases tried\n1. **`ndev flow start <issue>` and `ndev flow create <short-name>` on a new issue**: Both enter `dispatchFlow` (`cli.ts:2218-2230`) -> `publicStart` (`cli.ts:2029-2092`). When `existing` is falsy, `baseBuild` (`cli.ts:2084`) queries `gh.sh branch-runs <base> --event push --event schedule --event workflow_dispatch` (`cli.ts:2105`). No local build or check is run for the base-branch check.\n2. **Failed workflow runs (single and multiple, across `push`, `schedule`, `workflow_dispatch`)**: `baseBuild` groups active runs by `workflow_id`, sorts newest-first by `created_at`, picks each workflow's newest completed run whose conclusion is not in `UNDECIDED` (`cancelled`, `skipped`, `neutral`, `stale`), and checks `FAILED` (`failure`, `timed_out`, `startup_failure`, `action_required`). `leadWith` (`cli.ts:2129-2133`) places `The last build of <base> failed: ...` (naming each failed workflow and its URL) first in `text` and `notes`, and prepends `Fix <base> before any other work on #<issue>. ... give the fix to a subagent in its own worktree.` to `Next:` and `next`.\n3. **Deleted/disabled workflows and non-build events**: `gh.sh branch-runs` marks each run `active: true|false` from the workflow list (`gh.sh:695-697,710`), and `baseBuild` filters `r.active && BUILD_EVENTS.includes(r.event)` (`cli.ts:2109`), so inactive workflows and PR runs are ignored.\n4. **GitHub unreadable / invalid JSON / no finished runs / crowded 100-run window**: Any `ghRun` or `JSON.parse` failure is caught (`cli.ts:2106`) and returns `The last build of <base> is unknown: ... Do not take <base> as green`. Empty runs, only in-progress/queued/undecided runs (`!decided.length`, `cli.ts:2116`), or any event hitting `RUN_WINDOW = 100` without a failure (`crowded.length`, `cli.ts:2118`) all report `unknown` and never report green.\n5. **Green base branch**: When all decided active workflows passed and no event hit the 100-run window, `baseBuild` returns only `{ lines: ['The last build of <base> passed: <names>.'] }` with no `first` override (`cli.ts:2119`), so `Next:` and the workflow start proceed as before.\n6. **Orca vs non-Orca, `straw_man` (`direct`), and missing local check scripts**: Both return paths of `publicStart` (`cli.ts:2087-2091`) wrap the `report(...)` output with `leadWith(..., build)`, and `report(...)` always emits a `Next:` line (`cli.ts:700`).\n7. **Resuming an existing issue and `ndev flow start <issue> --pr <pr>`**: Resuming skips `baseBuild` (`existing` is truthy, `cli.ts:2084`). `ndev flow start <issue> --pr <pr>` (`cli.ts:2206-2217`) routes through `repairFlow` + `started` without calling `baseBuild`, which requires an already-open PR closing the issue rather than starting new work from the base branch.\n\n### What could not be judged from these files alone\n- Command-line parsing and flag routing in `scripts/export/flow/public.ts` (`publicCli.parse`, `publicCli.settings`, `publicCli.binding`) and `bin/ndev` dispatch into `runFlow`.\n- Live `gh` CLI behavior in `scripts/github/lib.sh` (`GH`) and whether `gh workflow list --json id,state` / `gh run list --json ...` match GitHub's current CLI flags (though `gh_first` falls back to REST in `gh.sh:695-707`).\n- Whether any non-standard/future GitHub Actions `conclusion` value outside `UNDECIDED`, `FAILED`, and `'success'` could ever be returned by GitHub (since `baseBuild` checks `FAILED.has(...)` rather than `conclusion !== 'success'`, an unforeseen conclusion string would be treated as passed).\n",
+    "commit": "35e24ede534850f7ec56bef1c7196459b49f137d",
+    "covers": {
+      "statement": "sha256:6ccf066b028673cc2704a93be260c5dc5a1814be14304a41ab1d81329c6de25c",
+      "code scripts/export/flow/cli.ts": "sha256:cd5b9665e5372e13601e1da4c180db7de836a8caf809362d32347bcf741cacaa",
+      "code scripts/github/gh.sh": "sha256:8903b7506cfbd85a26584c376e4389d72d684288e9bd31d09d1374a48add2f77",
+      "checks": "sha256:2a0eb4cc013a0d97a7305a92db713a959aabe499fe7147714c61de42e251dfde",
+      "check test scripts/export/tests/ndev-workflow.test.mjs": "sha256:22c87ee5f74d085da8fc2b13be548409df1e5aa74fbfbcb73f66d75a78adaf89"
+    }
+  }
+}

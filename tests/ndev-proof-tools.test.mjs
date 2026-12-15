@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { createConnection } from 'node:net'
 import { test } from 'node:test'
 
+import { routeProblem } from '../scripts/ndev/proof-routes.mjs'
 import { serveTools } from '../scripts/ndev/proof-tools.mjs'
 
 const connect = address => {
@@ -51,4 +52,10 @@ test('the tool server refuses a wrong token of any length', { timeout: 20_000 },
   } finally {
     await served.close()
   }
+})
+
+test('routeProblem refuses routes containing backslashes', () => {
+  assert.match(routeProblem('/\\evil.com') ?? '', /backslash/)
+  assert.match(routeProblem('/a/..\\b') ?? '', /backslash/)
+  assert.equal(routeProblem('/settings'), undefined)
 })
