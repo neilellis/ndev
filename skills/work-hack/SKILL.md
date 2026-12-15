@@ -60,7 +60,7 @@ Now the change must meet the rules of heavy mode. The hack skipped test first, s
 
 `finishedDevelopment` starts the two-axis review: one reviewer for the standards and one for the specification. While they run, run an adversarial review with the `ndev:adversarial-review` skill, and run the remember hook (the `remember` skill). Fix what the three reviews find with `checkpoint`. Then call `finishedReview` with the three results: it runs `pre-ready-check.sh`, pushes for the first time and marks the PR ready.
 
-A smoke test on the real preview is due for each hack change. Only a human can skip it, with `/flow skip <reason>`.
+A smoke test on the real preview is due for each hack change. `finishedSmoke` refuses `skipped`. If you cannot run it, call `skip` with the reason: the PR records it.
 
 ## Mixed PRs
 

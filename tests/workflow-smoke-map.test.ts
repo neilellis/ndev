@@ -62,7 +62,7 @@ for (const types of [['docs'], ['web', 'backend']]) {
     const r = await tool($, 'finishedSmoke', { skipped: 'no preview' })
     expect(r.isError).toBe(true)
     expect(r.text).toContain(types[0]!)
-    expect(r.text).toContain('/flow skip')
+    expect(r.text).toContain('call skip with the reason')
     expect(w.state()?.state).toBe('smoke')
   })
 }

@@ -2,7 +2,7 @@ module issue_workflow {
   const INIT_MODE: str
   const MODE_SWITCH: bool
   const MAX_ROUNDS: int
-  const HUMAN_JUMPS: bool
+  const JUMPS: bool
 
   type Workflow = {
     state: str,
@@ -171,7 +171,7 @@ module issue_workflow {
   pure def doneProblems(w: Workflow, p: Pr, b: Branch): bool =
     b.unpushed
     or w.checksEv == "none"
-    or (w.checksEv != "human" and p.checks != "green")
+    or (w.checksEv != "skipped" and p.checks != "green")
     or w.smokeEv == "stale"
     or p.life != "open"
     or p.draft
@@ -182,7 +182,7 @@ module issue_workflow {
     p.life == "merged"
     or (issue == "closed" and p.life != "open" and not(b.change))
     or (p.life == "open" and not(p.draft) and p.mergeable == "clean" and headIsPrHead(p, b)
-        and w.checksEv != "none" and (w.checksEv == "human" or p.checks == "green"))
+        and w.checksEv != "none" and (w.checksEv == "skipped" or p.checks == "green"))
 
   var wf: Workflow
   var iv: Interview
@@ -191,7 +191,7 @@ module issue_workflow {
   var issue: str
   var visited: Set[str]
   var last: str
-  var humanMoved: bool
+  var jumped: bool
 
   action init = {
     nondet level = LEVELS.oneOf()
@@ -215,7 +215,7 @@ module issue_workflow {
     issue' = "open",
     visited' = Set("setup"),
     last' = "init",
-    humanMoved' = false,
+    jumped' = false,
   }
 
   action moved(w: Workflow, m: Move, tool: str): bool = all {
@@ -242,12 +242,12 @@ module issue_workflow {
     wf.state == "setup",
     issue == "open" or wf.recorded,
     val first = firstState(wf.mode, wf.steering)
-    val m = if (scriptsMissing) goTo("setup") else if (blockerOpen) hold("blocked", first) else goTo(first)
+    val m = if (scriptsMissing) goTo("setup") else goTo(first)
     all {
       moved({ ...wf, recorded: true }, m, "started"),
       pr' = setUpPr(pr, scriptsMissing, opensPr),
       iv' = { ...iv, byFollowUp: byFollowUp },
-      branch' = branch, issue' = issue, humanMoved' = humanMoved,
+      branch' = branch, issue' = issue, jumped' = jumped,
     }
   }
 
@@ -265,7 +265,7 @@ module issue_workflow {
       pr.life == "merged",
       wf' = wf, visited' = visited, last' = "startedReplacesMergedPr",
       pr' = setUpPr({ life: "none", draft: false, checks: "none", mergeable: "clean", feedback: false, orphaned: false }, stage == "setup", opensPr),
-      iv' = iv, branch' = branch, issue' = issue, humanMoved' = humanMoved,
+      iv' = iv, branch' = branch, issue' = issue, jumped' = jumped,
     }
   }
 
@@ -274,13 +274,13 @@ module issue_workflow {
     pr.life == "open",
     pr.feedback or pr.mergeable == "conflict",
     moved(wf, goTo("revising"), "startedAfterDone"),
-    iv' = iv, pr' = pr, branch' = branch, issue' = issue, humanMoved' = humanMoved,
+    iv' = iv, pr' = pr, branch' = branch, issue' = issue, jumped' = jumped,
   }
 
   action startedEndsWait = all {
     wf.state == "wait",
     moved(wf, goTo(if (wf.previous != "") wf.previous else firstState(wf.mode, wf.steering)), "startedEndsWait"),
-    iv' = iv, pr' = pr, branch' = branch, issue' = issue, humanMoved' = humanMoved,
+    iv' = iv, pr' = pr, branch' = branch, issue' = issue, jumped' = jumped,
   }
 
   action askRound(inChat: bool): bool = all {
@@ -292,7 +292,7 @@ module issue_workflow {
     val asked = { ...iv, asked: iv.asked + 1, askedAfterTrust: iv.askedAfterTrust or iv.trust }
     iv' = if (inChat) { ...asked, chat: true } else { ...asked, pane: true },
     wf' = wf, visited' = visited, last' = if (inChat) "askChat" else "askPane",
-    pr' = pr, branch' = branch, issue' = issue, humanMoved' = humanMoved,
+    pr' = pr, branch' = branch, issue' = issue, jumped' = jumped,
   }
 
   action paneEnds = {
@@ -316,7 +316,7 @@ module issue_workflow {
         posted: if (answers) postOk and pr.life != "none" else iv.posted,
       },
       wf' = wf, visited' = visited, last' = "paneEnds",
-      pr' = pr, branch' = branch, issue' = issue, humanMoved' = humanMoved,
+      pr' = pr, branch' = branch, issue' = issue, jumped' = jumped,
     }
   }
 
@@ -325,7 +325,7 @@ module issue_workflow {
     wf.state != "interviewing" or iv.paneStale,
     iv' = { ...iv, pane: false, paneStale: false },
     wf' = wf, visited' = visited, last' = "paneAbandoned",
-    pr' = pr, branch' = branch, issue' = issue, humanMoved' = humanMoved,
+    pr' = pr, branch' = branch, issue' = issue, jumped' = jumped,
   }
 
   action chatAnswers = {
@@ -338,7 +338,7 @@ module issue_workflow {
     afterTool(wf.state, wf.previous, "interview", factsOf(wf)).ok,
     iv' = { ...iv, chat: false, answered: iv.answered + 1, posted: postOk and pr.life != "none" },
     wf' = wf, visited' = visited, last' = "chatAnswers",
-    pr' = pr, branch' = branch, issue' = issue, humanMoved' = humanMoved,
+    pr' = pr, branch' = branch, issue' = issue, jumped' = jumped,
   }
 
   action leaveInterview = all {
@@ -350,7 +350,7 @@ module issue_workflow {
     all {
       moved(w, m, "leaveInterview"),
       iv' = { ...closeFile(iv), leftEmptyHeavy: iv.leftEmptyHeavy or exitProblem(wf, iv) },
-      pr' = pr, branch' = branch, issue' = issue, humanMoved' = humanMoved,
+      pr' = pr, branch' = branch, issue' = issue, jumped' = jumped,
     }
   }
 
@@ -362,7 +362,7 @@ module issue_workflow {
     all {
       moved({ ...wf, steering: "auto" }, m, "setAuto"),
       iv' = if (inInterview(wf)) closeFile(iv) else iv,
-      pr' = pr, branch' = branch, issue' = issue, humanMoved' = humanMoved,
+      pr' = pr, branch' = branch, issue' = issue, jumped' = jumped,
     }
   }
 
@@ -370,13 +370,13 @@ module issue_workflow {
     wf.state == "developing",
     not(wf.baseChecked),
     wf' = { ...wf, baseChecked: true }, visited' = visited, last' = "finishedInterview",
-    iv' = iv, pr' = pr, branch' = branch, issue' = issue, humanMoved' = humanMoved,
+    iv' = iv, pr' = pr, branch' = branch, issue' = issue, jumped' = jumped,
   }
 
   action finishedPlan = all {
     pr.life != "none",
     moved({ ...wf, baseChecked: true }, afterTool(wf.state, wf.previous, "finishedPlan", factsOf(wf)), "finishedPlan"),
-    iv' = iv, pr' = pr, branch' = branch, issue' = issue, humanMoved' = humanMoved,
+    iv' = iv, pr' = pr, branch' = branch, issue' = issue, jumped' = jumped,
   }
 
   action checkpoint(commits: bool): bool = {
@@ -400,14 +400,14 @@ module issue_workflow {
         ...factsOf(wf),
         prOpen: wf.state == "done" and pr.life == "open" and not(wf.merged),
         docsOnly: keepEvidence and checksEv != "none",
-        smoke: wf.smokeDue and smokeEv != "head" and checksEv != "human",
+        smoke: wf.smokeDue and smokeEv != "head" and checksEv != "skipped",
       }
       val m = afterTool(wf.state, wf.previous, "checkpoint", f)
       all {
         moved({ ...wf, checksEv: checksEv, smokeEv: smokeEv }, m, if (commits) "checkpoint" else "pushHeld"),
         branch' = { change: branch.change or commits, unpushed: keep },
         pr' = if (keep) pr else { ...pushed(pr), feedback: if (wf.state == "revising") false else pr.feedback },
-        iv' = iv, issue' = issue, humanMoved' = humanMoved,
+        iv' = iv, issue' = issue, jumped' = jumped,
       }
     }
   }
@@ -415,7 +415,7 @@ module issue_workflow {
   action finishedHacking = all {
     moved(wf, afterTool(wf.state, wf.previous, "finishedHacking", factsOf(wf)), "finishedHacking"),
     branch' = { ...branch, change: true, unpushed: true },
-    iv' = iv, pr' = pr, issue' = issue, humanMoved' = humanMoved,
+    iv' = iv, pr' = pr, issue' = issue, jumped' = jumped,
   }
 
   action finishedDevelopment = {
@@ -429,7 +429,7 @@ module issue_workflow {
       branch.change or commits,
       moved({ ...wf, checksEv: if (commits) "none" else wf.checksEv }, afterTool(wf.state, wf.previous, "finishedDevelopment", factsOf(wf)), "finishedDevelopment"),
       branch' = { change: true, unpushed: branch.unpushed or commits },
-      iv' = iv, pr' = pr, issue' = issue, humanMoved' = humanMoved,
+      iv' = iv, pr' = pr, issue' = issue, jumped' = jumped,
     }
   }
 
@@ -439,7 +439,7 @@ module issue_workflow {
     val p = pushed(pr)
     pr' = if (p.life == "open") { ...p, draft: false } else p,
     branch' = { ...branch, unpushed: false },
-    iv' = iv, issue' = issue, humanMoved' = humanMoved,
+    iv' = iv, issue' = issue, jumped' = jumped,
   }
 
   action finishedChecks = {
@@ -453,33 +453,30 @@ module issue_workflow {
     headIsPrHead(pr, branch),
     pr.checks != "pending",
     if (pr.checks == "red") all {
-      val attempts = wf.attempts + 1
-      if (attempts >= ATTEMPT_LIMIT)
-        moved({ ...wf, attempts: attempts }, hold("blocked", wf.state), "finishedChecksRedBlocked")
-      else all { wf' = { ...wf, attempts: attempts }, visited' = visited, last' = "finishedChecksRed" },
+      all { wf' = { ...wf, attempts: wf.attempts + 1 }, visited' = visited, last' = "finishedChecksRed" },
     } else all {
       val smoke = needsSmoke or wf.smokeDue
       moved({ ...wf, attempts: 0, checksEv: "agent" }, afterTool(wf.state, wf.previous, "finishedChecks", { ...factsOf(wf), smoke: smoke }), "finishedChecks"),
     },
-    iv' = iv, pr' = pr, branch' = branch, issue' = issue, humanMoved' = humanMoved,
+    iv' = iv, pr' = pr, branch' = branch, issue' = issue, jumped' = jumped,
   }
 
   action finishedSmoke = all {
     moved({ ...wf, smokeEv: "head" }, afterTool(wf.state, wf.previous, "finishedSmoke", factsOf(wf)), "finishedSmoke"),
-    iv' = iv, pr' = pr, branch' = branch, issue' = issue, humanMoved' = humanMoved,
+    iv' = iv, pr' = pr, branch' = branch, issue' = issue, jumped' = jumped,
   }
 
   action answerFeedback = all {
     pr.feedback,
     pr' = { ...pr, feedback: false },
     wf' = wf, visited' = visited, last' = "answerFeedback",
-    iv' = iv, branch' = branch, issue' = issue, humanMoved' = humanMoved,
+    iv' = iv, branch' = branch, issue' = issue, jumped' = jumped,
   }
 
   action finishedRevision = all {
     not(pr.feedback),
     moved(wf, afterTool(wf.state, wf.previous, "finishedRevision", factsOf(wf)), "finishedRevision"),
-    iv' = iv, pr' = pr, branch' = branch, issue' = issue, humanMoved' = humanMoved,
+    iv' = iv, pr' = pr, branch' = branch, issue' = issue, jumped' = jumped,
   }
 
   action doneNoChange = all {
@@ -490,7 +487,7 @@ module issue_workflow {
     pr.life != "merged" or not(branch.unpushed),
     wf.state != "interviewing" or canPost(iv, pr),
     moved({ ...wf, merged: pr.life == "merged" }, afterTool(wf.state, wf.previous, "done", { ...factsOf(wf), noChange: true }), "done"),
-    iv' = if (wf.state == "interviewing") closeFile(iv) else iv, pr' = pr, branch' = branch, issue' = issue, humanMoved' = humanMoved,
+    iv' = if (wf.state == "interviewing") closeFile(iv) else iv, pr' = pr, branch' = branch, issue' = issue, jumped' = jumped,
   }
 
   action doneAfterHumanMerge = all {
@@ -499,7 +496,7 @@ module issue_workflow {
     not(branch.unpushed),
     val f = { ...factsOf(wf), prMerged: MERGEABLE_BEFORE_DONE.contains(wf.state) }
     moved({ ...wf, merged: true }, afterTool(wf.state, wf.previous, "done", f), "done"),
-    iv' = iv, pr' = pr, branch' = branch, issue' = issue, humanMoved' = humanMoved,
+    iv' = iv, pr' = pr, branch' = branch, issue' = issue, jumped' = jumped,
   }
 
   action doneWithFeedback = all {
@@ -507,7 +504,7 @@ module issue_workflow {
     pr.life == "open",
     pr.feedback,
     moved(wf, afterTool(wf.state, wf.previous, "done", { ...factsOf(wf), feedback: true }), "doneWithFeedback"),
-    iv' = iv, pr' = pr, branch' = branch, issue' = issue, humanMoved' = humanMoved,
+    iv' = iv, pr' = pr, branch' = branch, issue' = issue, jumped' = jumped,
   }
 
   action doneReady = doneReadyWith(false)
@@ -524,34 +521,34 @@ module issue_workflow {
       moved({ ...wf, merged: merges }, afterTool(wf.state, wf.previous, "done", factsOf(wf)), "doneReady"),
       pr' = if (merges) { ...pr, life: "merged" } else pr,
       issue' = if (merges) "closed" else issue,
-      iv' = iv, branch' = branch, humanMoved' = humanMoved,
+      iv' = iv, branch' = branch, jumped' = jumped,
     }
   }
 
   action agentHolds(tool: str): bool = all {
     moved(wf, afterTool(wf.state, wf.previous, tool, factsOf(wf)), tool),
-    iv' = iv, pr' = pr, branch' = branch, issue' = issue, humanMoved' = humanMoved,
+    iv' = iv, pr' = pr, branch' = branch, issue' = issue, jumped' = jumped,
   }
 
   action followUpThisAgent = all {
     pr.life != "merged",
     pr.life != "closed",
     moved(wf, afterTool(wf.state, wf.previous, "followUpThisAgent", factsOf(wf)), "followUpThisAgent"),
-    iv' = iv, pr' = if (pr.life == "planned") pushed(pr) else pr, branch' = branch, issue' = issue, humanMoved' = humanMoved,
+    iv' = iv, pr' = if (pr.life == "planned") pushed(pr) else pr, branch' = branch, issue' = issue, jumped' = jumped,
   }
 
   action humanUnblock = all {
     moved(wf, afterTool(wf.state, wf.previous, "unblocked", factsOf(wf)), "humanUnblock"),
-    iv' = iv, pr' = pr, branch' = branch, issue' = issue, humanMoved' = humanMoved,
+    iv' = iv, pr' = pr, branch' = branch, issue' = issue, jumped' = jumped,
   }
 
   action humanEndsWait = all {
     moved(wf, afterTool(wf.state, wf.previous, "waitEnded", factsOf(wf)), "humanEndsWait"),
-    iv' = iv, pr' = pr, branch' = branch, issue' = issue, humanMoved' = humanMoved,
+    iv' = iv, pr' = pr, branch' = branch, issue' = issue, jumped' = jumped,
   }
 
-  action humanMovesTo(verb: str, target: Move): bool = all {
-    HUMAN_JUMPS,
+  action jumpTo(by: str, verb: str, target: Move): bool = all {
+    JUMPS,
     target.ok,
     val leaves = inInterview(wf) and target.state != "interviewing"
     all {
@@ -559,34 +556,46 @@ module issue_workflow {
       val from = wf.state
       val pastReview = from == "reviewing" and not(Set("developing", "planning", "reviewing").contains(target.state))
       val checksEv =
-        if (from == "ci" and verb == "skip") "human"
-        else if (verb == "goto" and Set("finishing", "smoke", "done").contains(target.state) and wf.checksEv == "none") "human"
+        if (from == "ci" and verb == "skip") "skipped"
+        else if (verb == "goto" and Set("finishing", "smoke", "done").contains(target.state) and wf.checksEv == "none") "skipped"
         else wf.checksEv
       val smokeEv = if (from == "smoke" and verb == "skip") "head" else wf.smokeEv
       all {
-        moved({ ...wf, checksEv: checksEv, smokeEv: smokeEv, attempts: 0 }, target, if (verb == "skip") "humanSkip" else "humanGoto"),
+        moved({ ...wf, checksEv: checksEv, smokeEv: smokeEv, attempts: 0 }, target, if (by == "human") (if (verb == "skip") "humanSkip" else "humanGoto") else (if (verb == "skip") "agentSkip" else "agentGoto")),
         pr' = if (pastReview and pr.life == "open") { ...pr, draft: false } else pr,
-        humanMoved' = true,
+        jumped' = true,
         iv' = if (leaves) closeFile(iv) else iv,
         branch' = branch, issue' = issue,
       }
     }
   }
 
-  action humanSkip = humanMovesTo("skip", afterSkip(wf.state, wf.mode, wf.steering))
+  action skipAs(by: str): bool = jumpTo(by, "skip", afterSkip(wf.state, wf.mode, wf.steering))
+
+  action gotoAs(by: str, target: str): bool = all {
+    target != wf.state,
+    target != "done" or (pr.life != "none" and pr.life != "planned" and not(branch.unpushed)),
+    jumpTo(by, "goto", goTo(target)),
+  }
+
+  action humanSkip = skipAs("human")
 
   action humanGoto = {
     nondet target = GOTO.oneOf()
     humanGotoTo(target)
   }
 
-  action humanGotoTo(target: str): bool = all {
-    all {
-      target != wf.state,
-      target != "done" or (pr.life != "none" and pr.life != "planned" and not(branch.unpushed)),
-      humanMovesTo("goto", goTo(target)),
-    }
+  action humanGotoTo(target: str): bool = gotoAs("human", target)
+
+  // The agent moves the workflow as the human does: it never waits for a human to move it.
+  action agentSkip = all { wf.state != "wait", wf.state != "done", skipAs("agent") }
+
+  action agentGoto = {
+    nondet target = GOTO.oneOf()
+    agentGotoTo(target)
   }
+
+  action agentGotoTo(target: str): bool = all { wf.state != "wait", wf.state != "done", gotoAs("agent", target) }
 
   action humanSetsMode = {
     nondet mode = MODES.oneOf()
@@ -599,7 +608,7 @@ module issue_workflow {
       mode != wf.mode,
       mode != "hack" or wf.steering == "interactive",
       wf' = { ...wf, mode: mode, smokeDue: mode == "hack" },
-      visited' = visited, last' = "humanSetsMode", humanMoved' = true,
+      visited' = visited, last' = "humanSetsMode", jumped' = true,
       iv' = iv, pr' = pr, branch' = branch, issue' = issue,
     }
   }
@@ -609,21 +618,21 @@ module issue_workflow {
     wf.mode != "hack",
     wf' = { ...wf, steering: "auto" },
     visited' = visited, last' = "humanSetsAuto",
-    iv' = iv, pr' = pr, branch' = branch, issue' = issue, humanMoved' = humanMoved,
+    iv' = iv, pr' = pr, branch' = branch, issue' = issue, jumped' = jumped,
   }
 
   action waitEnds = all {
     wf.state == "wait",
     moved(wf, goTo(if (wf.previous != "") wf.previous else "developing"), "waitEnds"),
-    iv' = iv, pr' = pr, branch' = branch, issue' = issue, humanMoved' = humanMoved,
+    iv' = iv, pr' = pr, branch' = branch, issue' = issue, jumped' = jumped,
   }
 
   action watchdogBlocksClosedPr = all {
-    pr.life == "merged" or pr.life == "closed",
+    pr.life == "closed",
     not(HELD.contains(wf.state)),
     wf.state != "done",
     moved(wf, hold("blocked", wf.state), "watchdogBlocksClosedPr"),
-    iv' = iv, pr' = pr, branch' = branch, issue' = issue, humanMoved' = humanMoved,
+    iv' = iv, pr' = pr, branch' = branch, issue' = issue, jumped' = jumped,
   }
 
   action watchdogSeesMerge = all {
@@ -631,7 +640,7 @@ module issue_workflow {
     pr.life == "merged",
     not(wf.merged),
     wf' = { ...wf, merged: true }, visited' = visited, last' = "watchdogSeesMerge",
-    iv' = iv, pr' = pr, branch' = branch, issue' = issue, humanMoved' = humanMoved,
+    iv' = iv, pr' = pr, branch' = branch, issue' = issue, jumped' = jumped,
   }
 
   action watchdogReopensDone = all {
@@ -639,28 +648,20 @@ module issue_workflow {
     pr.life == "open",
     pr.mergeable == "conflict",
     moved(wf, goTo("revising"), "watchdogReopensDone"),
-    iv' = iv, pr' = pr, branch' = branch, issue' = issue, humanMoved' = humanMoved,
-  }
-
-  action watchdogBlocksStall = all {
-    not(HELD.contains(wf.state)),
-    wf.state != "done",
-    wf.recorded,
-    moved(wf, hold("blocked", wf.state), "watchdogBlocksStall"),
-    iv' = iv, pr' = pr, branch' = branch, issue' = issue, humanMoved' = humanMoved,
+    iv' = iv, pr' = pr, branch' = branch, issue' = issue, jumped' = jumped,
   }
 
   action humanSetsInteractive = all {
     wf.steering == "auto",
     wf' = { ...wf, steering: "interactive" },
     visited' = visited, last' = "humanSetsInteractive",
-    iv' = iv, pr' = pr, branch' = branch, issue' = issue, humanMoved' = humanMoved,
+    iv' = iv, pr' = pr, branch' = branch, issue' = issue, jumped' = jumped,
   }
 
   action github(event: str, p: Pr, i: str): bool = all {
     pr' = p, issue' = i,
     wf' = wf, visited' = visited, last' = event,
-    iv' = iv, branch' = branch, humanMoved' = humanMoved,
+    iv' = iv, branch' = branch, jumped' = jumped,
   }
 
   action ciEnds = {
@@ -730,7 +731,7 @@ module issue_workflow {
     doneNoChange, doneAfterHumanMerge, doneWithFeedback, doneReady, doneReadyHeld,
     nondet tool = Set("blocked", "wait").oneOf()
     agentHolds(tool),
-    followUpThisAgent, waitEnds,
+    followUpThisAgent, waitEnds, agentSkip, agentGoto,
   }
 
   action humanStep = any {
@@ -738,7 +739,7 @@ module issue_workflow {
     humanUnblock, humanEndsWait, humanSkip, humanGoto, humanSetsMode, humanSetsInteractive, humanSetsAuto,
   }
 
-  action watchdogStep = any { watchdogBlocksClosedPr, watchdogSeesMerge, watchdogReopensDone, watchdogBlocksStall }
+  action watchdogStep = any { watchdogBlocksClosedPr, watchdogSeesMerge, watchdogReopensDone }
 
   action githubStep = any {
     ciEnds, baseMoves, reviewerComments, humanMergesPr, humanClosesPr, humanReopensPr,
@@ -756,7 +757,7 @@ module issue_workflow {
 
   val agentAsksBeforeHeavyPlan: bool = not(iv.leftEmptyHeavy)
 
-  val fixedMode: bool = not(MODE_SWITCH) and not(humanMoved)
+  val fixedMode: bool = not(MODE_SWITCH) and not(jumped)
 
   val lightNeverPlans: bool = (INIT_MODE == "light" and fixedMode) implies not(visited.contains("planning"))
 
@@ -774,7 +775,7 @@ module issue_workflow {
 
   val checksBeforeFinishing: bool = wf.state == "finishing" implies wf.checksEv != "none"
 
-  val redPastLimitBlocks: bool = last == "finishedChecksRed" implies wf.attempts < ATTEMPT_LIMIT
+  val redStaysInPhase: bool = last == "finishedChecksRed" implies Set("ci", "finishing").contains(wf.state)
 
   val doneCalled: bool = Set("done", "doneReady").contains(last)
 
@@ -794,7 +795,7 @@ module issue_workflow {
   val safety: bool = and {
     heldHasPrevious, noRoundAfterTrust, atMostOneRoundWithoutAnswers, agentAsksBeforeHeavyPlan,
     lightNeverPlans, heavyPlansBeforeCode, hackHardensBeforeReview, hackNeverInterviews,
-    checksBeforeFinishing, redPastLimitBlocks, agentDoneDelivers, prOpensOnlyAfterStart,
+    checksBeforeFinishing, redStaysInPhase, agentDoneDelivers, prOpensOnlyAfterStart,
     noChatRoundOutsideInterview, answersReachGitHub, noWorkLeftBehind, heavyPlansAfterReopen, doneAnswersFeedback,
   }
 
@@ -810,7 +811,7 @@ module issue_workflow {
   val wBlocked: bool = wf.state == "blocked"
   val wWait: bool = wf.state == "wait"
   val wDone: bool = wf.state == "done"
-  val wDoneMergedByAgent: bool = doneCalled and wf.state == "done" and wf.merged and visited.contains("finishing") and not(humanMoved)
+  val wDoneMergedByAgent: bool = doneCalled and wf.state == "done" and wf.merged and visited.contains("finishing") and not(jumped)
   val wDoneAwaitingHuman: bool = doneCalled and wf.state == "done" and pr.life == "open"
   val wDoneNoChange: bool = doneCalled and wf.state == "done" and not(visited.contains("reviewing"))
   val wDoneAfterHumanMerge: bool = doneCalled and wf.merged and not(visited.contains("finishing"))
@@ -819,7 +820,9 @@ module issue_workflow {
   val wChatAnswered: bool = last == "chatAnswers"
   val wInterviewPosted: bool = iv.closed and iv.answered > 0 and iv.posted
   val wPrReplaced: bool = last == "startedReplacesMergedPr"
-  val wChecksBlocked: bool = last == "finishedChecksRedBlocked"
+  val wRedPastLimit: bool = last == "finishedChecksRed" and wf.attempts >= ATTEMPT_LIMIT
+  val wAgentSkipped: bool = last == "agentSkip"
+  val wAgentLeftBlock: bool = last == "agentGoto" and visited.contains("blocked")
   val wRevisedAfterDone: bool = last == "startedAfterDone"
   val wWatchdogReopenedDone: bool = last == "watchdogReopensDone"
   val wReopenedAfterReview: bool = last == "followUpThisAgent" and wf.state == reopen(wf.mode, wf.planned) and visited.contains("ci")
@@ -827,17 +830,17 @@ module issue_workflow {
 }
 
 module light {
-  import issue_workflow(INIT_MODE = "light", MODE_SWITCH = false, MAX_ROUNDS = 3, HUMAN_JUMPS = false).*
+  import issue_workflow(INIT_MODE = "light", MODE_SWITCH = false, MAX_ROUNDS = 3, JUMPS = false).*
 }
 
 module heavy {
-  import issue_workflow(INIT_MODE = "heavy", MODE_SWITCH = false, MAX_ROUNDS = 3, HUMAN_JUMPS = false).*
+  import issue_workflow(INIT_MODE = "heavy", MODE_SWITCH = false, MAX_ROUNDS = 3, JUMPS = false).*
 }
 
 module hack {
-  import issue_workflow(INIT_MODE = "hack", MODE_SWITCH = false, MAX_ROUNDS = 3, HUMAN_JUMPS = false).*
+  import issue_workflow(INIT_MODE = "hack", MODE_SWITCH = false, MAX_ROUNDS = 3, JUMPS = false).*
 }
 
 module steered {
-  import issue_workflow(INIT_MODE = "light", MODE_SWITCH = true, MAX_ROUNDS = 3, HUMAN_JUMPS = true).*
+  import issue_workflow(INIT_MODE = "light", MODE_SWITCH = true, MAX_ROUNDS = 3, JUMPS = true).*
 }

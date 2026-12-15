@@ -54,8 +54,10 @@ const VALID_NOW: Record<State, string> = {
   smoke: 'finishedSmoke', finishing: 'done, or finishedChecks when HEAD changed after its checks (for example, the base was merged into the PR branch)', revising: 'finishedRevision', blocked: 'unblocked', wait: 'none while a wait tool runs, and the human can end it with /unblock <message>. If no wait tool runs now, call started', done: 'checkpoint while the PR is open, or else followUp with issue_only',
 }
 
+export const MOVE_ON = 'The workflow is a guide: when this step does not fit the work, move on yourself. Call skip with a reason to leave this phase, or goto with a state and a reason to go to any state. The PR records the move.'
+
 const wrong = (position: Position, tool: string, mode?: Mode): Move => ({
-  refused: `Refused: ${tool} is not valid in the state "${position.state}". Nothing changed. The tool for this state is ${(mode && MACHINES[mode].validNow?.[position.state]) ?? VALID_NOW[position.state]}.`,
+  refused: `Refused: ${tool} is not valid in the state "${position.state}". Nothing changed. The tool for this state is ${(mode && MACHINES[mode].validNow?.[position.state]) ?? VALID_NOW[position.state]}. ${MOVE_ON}`,
 })
 
 const PAST_DEVELOPMENT: State[] = ['reviewing', 'ci', 'smoke', 'finishing']
@@ -113,7 +115,7 @@ type ModeMachine = {
   afterInterview: State
   // The moves of the tools in the states before the review. A tool with no move here is refused there.
   moves: Partial<Record<State, Partial<Record<Tool, FrontMove>>>>
-  // Where /flow skip goes from each state before the review.
+  // Where skip goes from each state before the review.
   skip: Partial<Record<State, State>>
   // The check on the base, before any code. A mode with none starts on the code at once.
   baseCheck?: 'pre-commit-check.sh' | 'pre-push-check.sh'
@@ -132,7 +134,7 @@ type ModeMachine = {
   gates: boolean
   // A preview check on the PR makes a smoke test due.
   smokeOnPreview: boolean
-  // Each change has a smoke test due, and only a human can skip it.
+  // Each change has a smoke test due, and finishedSmoke refuses skipped: a skip of the phase records its reason.
   alwaysSmoke?: boolean
   // checkpoint commits on this computer only, in these states, and runs only the fast checks there, as advice.
   localOnly?: State[]
@@ -265,7 +267,7 @@ export function afterTool(position: Position, tool: Tool, facts: Facts): Move {
   return wrong(position, tool, facts.mode)
 }
 
-// /flow skip: the human moves on from a phase. `done` has no skip, because it holds the
+// skip: the agent or the human moves on from a phase. `done` has no skip, because it holds the
 // final checks, and a block ends with unblock. The states before the review skip by the mode's machine.
 const TAIL_SKIP: Partial<Record<State, State>> = { reviewing: 'ci', ci: 'finishing', smoke: 'finishing', revising: 'ci' }
 export function afterSkip(position: Position, mode: Mode, steering: Steering): Move {
@@ -273,18 +275,18 @@ export function afterSkip(position: Position, mode: Mode, steering: Steering): M
   if (position.state === 'interviewing') return { state: afterInterview(mode) }
   const to = MACHINES[mode].skip[position.state] ?? TAIL_SKIP[position.state]
   if (to) return { state: to }
-  const how = position.state === 'developed' ? 'This issue waits for the other issues on its PR.' : position.state === 'blocked' ? 'Use /unblock <message> or /flow unblock.' : position.state === 'wait' ? 'Use /unblock <message>.' : position.state === 'finishing' ? 'The agent calls done, or use /flow goto done.' : 'The workflow is finished.'
+  const how = position.state === 'developed' ? 'This issue waits for the other issues on its PR. To move it on, call goto with a state and a reason.' : position.state === 'blocked' ? 'End the block with unblocked, or call goto with a state and a reason. The human can run /unblock <message>.' : position.state === 'wait' ? 'Let the wait end, then call goto with a state and a reason. The human can run /unblock <message>.' : position.state === 'finishing' ? 'Call done, or call goto with a state and a reason.' : 'The workflow is finished.'
   return { refused: `There is no phase to skip in the state "${position.state}". ${how}` }
 }
 
 export function afterStarted(
   position: Position | undefined,
-  facts: { mode: Mode; steering: Steering; scriptsMissing?: boolean; blockerOpen?: boolean; feedback?: boolean; prConflict?: boolean },
+  facts: { mode: Mode; steering: Steering; scriptsMissing?: boolean; feedback?: boolean; prConflict?: boolean },
 ): Position {
   const first = firstState(facts.mode, facts.steering)
   if (!position || position.state === 'setup') {
     if (facts.scriptsMissing) return { state: 'setup' }
-    return facts.blockerOpen ? { state: 'blocked', previous: first } : { state: first }
+    return { state: first }
   }
   if (position.state === 'done' && (facts.feedback || facts.prConflict)) return { state: 'revising' }
   // A wait lives in the tool call that made it, so a new session finds no one waiting.
@@ -379,13 +381,13 @@ function stepText(state: State, facts: Pick<Facts, 'mode' | 'steering' | 'level'
     case 'ci':
       return 'Do not run a wait helper: the workflow watches the checks and merge conflicts of this PR, and prompts you when they end or when one fails. If nothing else is open, end your turn. When it prompts you, fix a failed check or a conflict with checkpoint, or call finishedChecks: it reads them for HEAD itself.'
     case 'smoke':
-      return ['Smoke test the affected behaviour on the real preview URL.', facts.changeTypes?.includes('web') ? smokeWebStep(facts.webFiles ?? []) : '', facts.changeTypes?.includes('docs') ? SMOKE_DOCS_STEP : '', MACHINES[facts.mode].alwaysSmoke ? 'Then call finishedSmoke, with the URL that you tested in the report and the HEAD sha. Hack mode requires this test: only a human can skip it, with /flow skip <reason>.' : requiredSmokeTypes(facts.changeTypes ?? []).length ? `Then call finishedSmoke, with the URL that you tested in the report and the HEAD sha. The change types ${requiredSmokeTypes(facts.changeTypes ?? []).join(', ')} require this test: only a human can skip it, with /flow skip <reason>.` : 'Then call finishedSmoke, with the preview URL in the report and the HEAD sha, or with skipped and the reason.'].filter(Boolean).join(' ')
+      return ['Smoke test the affected behaviour on the real preview URL.', facts.changeTypes?.includes('web') ? smokeWebStep(facts.webFiles ?? []) : '', facts.changeTypes?.includes('docs') ? SMOKE_DOCS_STEP : '', MACHINES[facts.mode].alwaysSmoke ? 'Then call finishedSmoke, with the URL that you tested in the report and the HEAD sha. Hack mode expects this test: if you cannot run it, call skip with the reason, and the PR records it.' : requiredSmokeTypes(facts.changeTypes ?? []).length ? `Then call finishedSmoke, with the URL that you tested in the report and the HEAD sha. The change types ${requiredSmokeTypes(facts.changeTypes ?? []).join(', ')} expect this test: if you cannot run it, call skip with the reason, and the PR records it.` : 'Then call finishedSmoke, with the preview URL in the report and the HEAD sha, or with skipped and the reason.'].filter(Boolean).join(' ')
     case 'finishing':
       return facts.remembered ? `Do each chore that you would leave for the human, or file it with followUp. Then call done with a summary of the work. It checks everything, and ${mayMerge(facts.level) ? 'then it merges the PR, because this project level lets the agent merge' : 'a human merges'}. If done says that finishedChecks has no record for HEAD, because HEAD changed after the checks, call finishedChecks once the checks are green on the new HEAD, then call done again.` : `Remember hook: the review stage was skipped, so do this now: load the ndev:remember skill and record what this work taught in the project wiki. Update each document that this change made wrong (the ndev:docs-sync skill helps when the project has a docs map), and commit it with checkpoint: a commit of documents only stays in this state, or goes to smoke when the change now holds documents and no smoke test has run. Then run the dev-wiki ingest: load the ndev:dev-wiki skill and follow "Ingest after a push". Do each chore that you would leave for the human, or file it with followUp. Then call done with a summary of the work, and with remembered: what you recorded, or "nothing: <reason>". It checks everything, and ${mayMerge(facts.level) ? 'then it merges the PR, because this project level lets the agent merge' : 'a human merges'}.`
     case 'revising':
       return 'Answer each piece of feedback that the reply names. Commit with checkpoint and reply on the PR. Then call finishedRevision.'
     case 'blocked':
-      return 'Wait for the human. When the human answers and that resolves the block, call unblocked with what changed.'
+      return 'A block is for a question that only the human can answer. When the human answers, or when you find the answer yourself, call unblocked with what changed. If the work can go on elsewhere, call goto with a state and a reason. Do not leave the workflow here for a human to move.'
     case 'wait':
       return 'A wait tool holds this agent. When it answers, go on from the state it names.'
     case 'done':
@@ -398,7 +400,7 @@ function stepText(state: State, facts: Pick<Facts, 'mode' | 'steering' | 'level'
 export function humanStep(state: State, facts: Pick<Facts, 'mode' | 'steering' | 'level' | 'merged'>): string {
   switch (state) {
     case 'setup': return 'The agent is setting up the workflow. Wait, or run /flow off <reason> to work on this issue without the workflow.'
-    case 'interviewing': return facts.steering === 'auto' ? 'Steering is auto, so the agent skips the interview. Run /flow steering interactive to take part.' : 'Answer the questions in the interview pane or in the chat. Or run /flow skip <reason> to go on without the interview.'
+    case 'interviewing': return facts.steering === 'auto' ? 'Steering is auto, so the agent skips the interview. Run /flow steering interactive to take part.' : 'Answer the questions in the interview pane or in the chat. Or tell the agent to go on without the interview.'
     case 'planning': return 'Wait for the plan in the draft PR. Then say go, or ask for changes.'
     case 'developing': return facts.mode === 'hack' ? 'Try the change with the agent, and say when the solution works: the agent then hardens it with tests. Or send a correction.' : `The agent develops test first. ${facts.steering === 'interactive' ? 'Try the development preview when relevant and send design feedback. When asked whether the work is done, confirm or request changes before final checks and review.' : 'Wait, or send a correction.'} Run /flow status to see progress.${facts.mode === 'light' ? ' If the work has grown, run /flow mode heavy.' : ''}`
     case 'hardening': return 'The agent pins the hack with tests. Wait, or send a correction. Run /flow status to see progress.'
@@ -411,7 +413,7 @@ export function humanStep(state: State, facts: Pick<Facts, 'mode' | 'steering' |
       if (facts.merged) return 'The work is merged. Start the next issue, or close the session.'
       return mayMerge(facts.level) ? 'The PR is ready. Read it and tell the agent to merge it, or merge it yourself. Or add review comments: the agent answers each one.' : 'The PR is ready for you. Read it and merge it, or add review comments: the agent answers each one. Then start the next issue.'
     case 'revising': return 'The agent answers your review comments. Add more comments on the PR, or wait for the replies.'
-    case 'blocked': return 'Do what the block message asks, then run /unblock <your answer>. Or run /flow goto <state> to move the workflow yourself.'
+    case 'blocked': return 'Answer the block message in the chat: the agent then unblocks the workflow itself. /unblock <your answer> also works.'
     case 'wait': return 'The agent waits for a process or a check. Wait, or run /unblock <message> to end the wait now.'
   }
 }
@@ -420,8 +422,9 @@ export function nextStep(state: State, facts: Facts): string {
   const step = stepText(state, facts)
   const human = `Tell the human: ${humanStep(state, facts)}`
   const options = facts.steering === 'interactive' ? `End your turn with these options for the human. ${human}` : `When you report to the human, give these options. ${human}`
-  if (state === 'done' || state === 'blocked' || state === 'wait') return `${step} ${options}`
+  if (state === 'done' || state === 'wait') return `${step} ${options}`
+  if (state === 'blocked') return `${step} ${MOVE_ON} ${options}`
   // A question at the end of a turn stops the work until the human answers it, and that human may be away.
   const question = 'Do not ask permission for a step that the plan already allows. If only the human can answer a question, call blocked.'
-  return facts.steering === 'interactive' ? `${step} Report this checkpoint to the human in a short line. ${question} ${options}` : `${step} Continue without waiting. ${question} ${options}`
+  return facts.steering === 'interactive' ? `${step} Report this checkpoint to the human in a short line. ${question} ${MOVE_ON} ${options}` : `${step} Continue without waiting. ${question} ${MOVE_ON} ${options}`
 }

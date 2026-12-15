@@ -76,7 +76,7 @@ function report(base, { plan = planOf(), verdict, evidence = EVIDENCE, grid, arg
   if (evidence !== null) argv.push('--evidence', write(base, 'evidence.json', evidence))
   if (grid !== undefined) argv.push('--grid', write(base, 'grid.md', grid))
   const clean = { ...process.env }
-  for (const name of ['GITHUB_ACTIONS', 'GITHUB_REPOSITORY', 'NDEV_PROOF_COMMENTER', 'FAKE_GH_CHECKS_403']) delete clean[name]
+  for (const name of ['GITHUB_ACTIONS', 'GITHUB_REPOSITORY', 'GITHUB_STEP_SUMMARY', 'NDEV_PROOF_COMMENTER', 'FAKE_GH_CHECKS_403']) delete clean[name]
   const result = spawnSync(executable, [...argv, '--json'], {
     cwd: base, encoding: 'utf8', timeout: 60_000,
     env: { ...clean, NDEV_FLOW_GH: join(base, 'gh.sh'), FAKE_GH_STATE: base, GITHUB_REPOSITORY: 'o/r', ...env },
@@ -204,6 +204,33 @@ test('a bad verdict lists every problem and exits 2', t => {
   assert.match(result.json.error.repair, /skills\/proof\/references\/verdict\.md/)
 })
 
+test('a verdict whose snapshot record is malformed lists each problem and exits 2', t => {
+  const base = setup(t)
+  const notList = report(base, { verdict: { ...passing(), snapshots: 'web /' }, args: ['--local'] })
+  assert.equal(notList.status, 2)
+  assert.ok(notList.json.error.message.includes('"snapshots" must be a list of snapshot requests'), notList.json.error.message)
+  const snapshots = [
+    'web /',
+    { call: 1.5, server: 3, routes: '/', viewports: [1], schemes: null, reason: 7, outcome: 'maybe' },
+    { call: 2, server: 'web', routes: ['/'], viewports: ['phone'], schemes: ['light'], reason: 'x', outcome: 'refused' },
+  ]
+  const result = report(base, { verdict: { ...passing(), snapshots }, args: ['--local'] })
+  assert.equal(result.status, 2)
+  const message = result.json.error.message
+  for (const problem of [
+    '"snapshots[0]" must be an object',
+    '"snapshots[1].call" must be a whole number',
+    '"snapshots[1].server" must be a string',
+    '"snapshots[1].routes" must be a list of strings',
+    '"snapshots[1].viewports" must be a list of strings',
+    '"snapshots[1].schemes" must be a list of strings',
+    '"snapshots[1].reason" must be a string',
+    '"snapshots[1].outcome" is "maybe"; it must be one of shot, refused, failed',
+    '"snapshots[1].error" must say why the request was maybe',
+    '"snapshots[2].error" must say why the request was refused',
+  ]) assert.ok(message.includes(problem), `${message}\ndoes not say: ${problem}`)
+})
+
 test('a verdict with a check missing or a pass with no evidence is refused', t => {
   const base = setup(t)
   const verdict = passing(CHECKS.filter(check => check !== 'lessons'))
@@ -265,4 +292,32 @@ test('report refuses to run without --pr or --local', t => {
   const result = report(base, { verdict: passing(), args: [] })
   assert.equal(result.status, 2)
   assert.match(result.json.error.message, /--pr <n> or --local/)
+})
+
+test('in GitHub Actions a skipped run says in the job summary that the green job is not a pass', t => {
+  const base = setup(t)
+  const summary = join(base, 'step-summary.md')
+  const result = report(base, { plan: planOf({ skip: { reason: 'the pull request is a draft' } }), env: { GITHUB_STEP_SUMMARY: summary } })
+  assert.equal(result.status, 0, JSON.stringify(result.json))
+  const text = readFileSync(summary, 'utf8')
+  assert.match(text, /^## ndev proof skipped$/m)
+  assert.match(text, /Proof skipped a{12}: the pull request is a draft\./)
+  assert.match(text, /not a pass/)
+  assert.match(text, /Require the check run `ndev proof`, not this job\./)
+})
+
+test('a run that is not skipped writes no job summary', t => {
+  const base = setup(t)
+  const summary = join(base, 'step-summary.md')
+  const result = report(base, { verdict: passing(), env: { GITHUB_STEP_SUMMARY: summary } })
+  assert.equal(result.status, 0, JSON.stringify(result.json))
+  assert.ok(!existsSync(summary), 'a run that is not skipped wrote a job summary')
+})
+
+test('a local skipped run writes no job summary, because it posts no check run', t => {
+  const base = setup(t)
+  const summary = join(base, 'step-summary.md')
+  const result = report(base, { plan: planOf({ skip: { reason: 'the pull request is a draft' } }), args: ['--local'], env: { GITHUB_STEP_SUMMARY: summary } })
+  assert.equal(result.status, 0, JSON.stringify(result.json))
+  assert.ok(!existsSync(summary), 'a local run wrote a job summary')
 })

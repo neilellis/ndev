@@ -24,8 +24,11 @@ const COPY_ATTEMPTS = 3
 const COPY_LEASE_MS = 120_000
 const COPY_LIMIT = 2 * 1024 * 1024
 const READER_ATTEST_MS = 30_000
+const DELIVERED_BRIEFS = new Set(['handed-to-terminal', 'journaled'])
 const COPY_PENDING = new Set(['queued', 'retry', 'preparing', 'launching', 'running'])
 const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex')
+const startKey = runId => hash(['start', runId])
+const restartReplaces = walk => !walk.delivery.requestId || walk.delivery.key === startKey(walk.runId)
 const usage = (verb, detail) => new CliError(2, detail, { repair: `ndev walk-doc ${verb} --help` })
 const text = value => typeof value === 'string' && value.trim().length > 0
 const record = value => Boolean(value && typeof value === 'object' && !Array.isArray(value))
@@ -135,8 +138,15 @@ async function identity(context) {
   return { terminal, session, runtime }
 }
 
+const REPLAYED_LAUNCH = 'Orca replayed the lost launch of the reader. If the reader has stopped, run ndev walk-doc restart.'
+
 function admit(verb, walk, caller) {
   if (READER_VERBS.has(verb)) {
+    if (walk.stage === 'launching reader') {
+      throw new CliError(5, `The launch of the Walk reader for run ${walk.runId} is not recorded yet, so the ${verb} command cannot be admitted.`, {
+        repair: 'Wait for the owner to replay the launch with ndev walk-doc start, then run the command again.',
+      })
+    }
     if (walk.agentId !== caller.terminal || walk.owner.runtime !== caller.runtime || !text(caller.session)) {
       throw new CliError(2, `The ${verb} command belongs to the current Walk reader for run ${walk.runId}.`)
     }
@@ -288,7 +298,7 @@ function freePort() {
 }
 
 function serverIdentity(pid) {
-  const check = run('ps', ['-ww', '-p', String(pid), '-o', 'lstart=', '-o', 'command='], { timeout: 5_000 })
+  const check = run('ps', ['-p', String(pid), '-o', 'lstart='], { timeout: 5_000 })
   if (check.status === 1) return null
   if (check.status !== 0) throw new CliError(1, `ps -p ${pid} exited ${check.status}: ${check.stderr.trim()}`)
   return check.stdout.trim()
@@ -300,13 +310,30 @@ async function stopServer(server) {
   }
   const current = serverIdentity(server.pid)
   if (!current) return
-  if (current !== server.identity) throw new CliError(1, `The Walk server PID ${server.pid} now belongs to another process.`)
+  if (!server.identity.startsWith(current)) throw new CliError(1, `The Walk server PID ${server.pid} now belongs to another process.`)
   process.kill(-server.pid, 'SIGTERM')
   for (let check = 0; check < 30; check += 1) {
     if (serverIdentity(server.pid) !== current) return
     await wait(100)
   }
   throw new CliError(1, `The Walk server ${server.pid} did not stop after SIGTERM.`, { repair: `Inspect the recorded server for run ${server.runId} before stopping it manually.` })
+}
+
+function signalGroup(pid, signal) {
+  try { process.kill(-pid, signal) } catch (error) {
+    if (error.code === 'ESRCH') return false
+    if (error.code !== 'EPERM' || signal !== 0) throw error
+  }
+  return true
+}
+
+async function endGroup(pid) {
+  if (!signalGroup(pid, 'SIGTERM')) return true
+  for (let check = 0; check < 30; check += 1) {
+    await wait(100)
+    if (!signalGroup(pid, 0)) return true
+  }
+  return false
 }
 
 async function startServer(context, { runDir, config, target }) {
@@ -340,16 +367,18 @@ async function startServer(context, { runDir, config, target }) {
     }
     await wait(750)
   }
-  if (server.identity) await stopServer(server)
+  const survivor = await endGroup(child.pid) ? '' : ` Process group ${child.pid} is still running after SIGTERM.`
   const tail = (await readFile(logfile, 'utf8')).trimEnd().split('\n').slice(-30).join('\n')
-  throw new CliError(1, `Walk server ${child.pid} (${command} ${argv.join(' ')}) did not serve ${url}: ${detail}. Log ${logfile}.\n${tail}`)
+  throw new CliError(1, `Walk server ${child.pid} (${command} ${argv.join(' ')}) did not serve ${url}: ${detail}.${survivor} Log ${logfile}.\n${tail}`)
 }
 
 async function deliver(context, walk, key, recipient, message) {
   const pending = walk.delivery
   if (pending && (pending.key !== key || !pending.requestId)) {
     throw new CliError(5, `Walk ${walk.runId} has an unresolved delivery to ${pending.recipient}.`, {
-      repair: 'Inspect the destination terminal and Orca’s message receipt before retrying.',
+      repair: restartReplaces(walk)
+        ? 'Inspect the destination terminal, then run ndev walk-doc restart from the owner to replace the reader.'
+        : 'Inspect the destination terminal and Orca’s message receipt before retrying.',
       details: { requestId: pending.requestId },
     })
   }
@@ -403,6 +432,7 @@ async function spawnReader(context, walk, config, key) {
     await orca(context, ['repo', 'add', '--path', workspace, '--kind', 'folder'])
     walk = save(context, { ...walk, stage: 'launching reader', launchKey: key })
   }
+  launchArgs.push('--prompt', readerPrompt(walk, config))
   let launched
   try {
     launched = await orca(context, launchArgs)
@@ -422,7 +452,14 @@ async function spawnReader(context, walk, config, key) {
   const binding = readerBinding(context.env, agentId)
   await mkdir(dirname(binding), { recursive: true, mode: 0o700 })
   atomicJson(binding, { root: context.root, runId: walk.runId, attempt: walk.attempt, terminal: agentId })
-  return await deliver(context, started, key, agentId, readerPrompt(started, config))
+  const saved = save(context, started)
+  const brief = launched?.launch?.prompt?.outcome ?? launched?.prompt?.outcome
+  if (!DELIVERED_BRIEFS.has(brief)) {
+    throw new CliError(1, `Walk ${walk.runId} attempt ${walk.attempt} started reader ${agentId}, but Orca reports its brief as ${brief}.`, {
+      repair: 'ndev walk-doc restart', details: { launch: launched },
+    })
+  }
+  return saved
 }
 
 async function start(context, args) {
@@ -437,13 +474,10 @@ async function start(context, args) {
   const { target, allowedPaths } = await localTarget(context, config, supplied)
   if (saved && saved.phase !== 'finished') {
     admit('start', saved, owner)
-    const key = hash(['start', saved.runId])
+    const key = startKey(saved.runId)
     const exact = saved.target === target && saved.persona === (values.persona ?? config.persona) && saved.reRecord === Boolean(values['re-record'])
-    if (exact && saved.delivery?.key === key) {
-      return await publish(context, await deliver(context, saved, key, saved.delivery.recipient, saved.delivery.message), { open: values.open })
-    }
     if (exact && saved.launchKey === key) {
-      return await publish(context, await spawnReader(context, saved, config, key), { open: values.open })
+      return await publish(context, await spawnReader(context, saved, config, key), { open: values.open, message: REPLAYED_LAUNCH })
     }
     throw new CliError(5, `Walk ${saved.runId} is still ${saved.phase}.`, { repair: 'ndev walk-doc status or ndev walk-doc stop' })
   }
@@ -461,7 +495,7 @@ async function start(context, args) {
   const initialized = { ...walk, schemaVersion: VERSION, worktreeId: context.worktreeId, owner, server }
   save(context, initialized)
   try {
-    return await publish(context, await spawnReader(context, initialized, config, hash(['start', runId])), { open: values.open })
+    return await publish(context, await spawnReader(context, initialized, config, startKey(runId)), { open: values.open })
   } catch (error) {
     await publish(context, verifiedRun(context))
     throw error
@@ -643,12 +677,13 @@ export async function runWalkDoc([verb, ...args], options = {}) {
     }
     if (READER_VERBS.has(verb) && walk.readerSession === null) walk = save(context, { ...walk, readerSession: caller.session })
     const key = hash([verb, input, caller.session])
+    if (verb === 'restart' && walk.delivery && restartReplaces(walk)) walk = { ...walk, delivery: null }
     const { config } = await loadConfig(context)
     try {
       const outcome = walk.delivery && verb !== 'stop'
         ? { walk: await deliver(context, walk, key, walk.delivery.recipient, walk.delivery.message) }
         : walk.stage === 'launching reader' && verb !== 'stop'
-        ? { walk: await spawnReader(context, walk, config, key) }
+        ? { walk: await spawnReader(context, walk, config, key), message: REPLAYED_LAUNCH }
         : await change(context, verb, walk, input, config, key)
       return await publish(context, outcome.walk, { message: outcome.message })
     } catch (error) {
@@ -718,7 +753,10 @@ async function hookContext(root, call, options) {
     }
     return { context, walk, cwd, role: 'reader' }
   }
-  if (context.readerLink) return { context, walk, cwd, role: 'retired' }
+  if (context.readerLink) {
+    const launching = walk.stage === 'launching reader' && context.readerLink.attempt === walk.attempt
+    return { context, walk, cwd, role: launching ? 'reader' : 'retired' }
+  }
   return { context, walk, cwd, role: walk.owner.session === session ? 'owner' : 'other' }
 }
 

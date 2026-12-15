@@ -1,0 +1,178 @@
+{
+  "model": "proof_snapshots.qnt",
+  "requirements": [
+    "REQ-0001"
+  ],
+  "assumptions": [
+    "The tool server handles one snapshot request at a time: serveTools queues each request behind the one before it.",
+    "One run uses one ledger, and does not mix agent and trivial requests: the trivial tier never serves the tools to an agent.",
+    "The budget is read once, from the base branch, before the first request, and does not change during the run.",
+    "The two listed dev servers, the twelve concrete routes, three viewports and two schemes stand for the configured ones; routeProblem's rules are abstracted to membership in a set of concrete routes."
+  ],
+  "bounds": {
+    "steps": 20,
+    "samples": 2000,
+    "seed": "0x1",
+    "limits": [
+      "Two routes that share an image folder (the slug collision refusal), a reason over 500 characters and a request over 65536 bytes are not modelled.",
+      "The token check, the socket handling and the dev server start and stop are not modelled.",
+      "The agent's own judgement is a free choice of pass or fail; only the harness rule after it is modelled.",
+      "The routes, viewports and schemes are small fixed sets, not the full input space."
+    ]
+  },
+  "invariants": [
+    "callsWithinBudget",
+    "routesWithinBudget",
+    "cellsWithinBudget",
+    "refusedMakesNoShot",
+    "ledgerInOrder",
+    "acceptedAreValid",
+    "visualPassNeedsShot",
+    "trivialNeverRefusedForBudget"
+  ],
+  "witnesses": [
+    "agentRefusedForBudget",
+    "agentPassedVisual",
+    "passTurnedNotRun",
+    "trivialOverAgentBudget",
+    "captureFailed"
+  ],
+  "mutants": [
+    {
+      "invariant": "callsWithinBudget",
+      "find": "callsUsed(entries) + 1 > MAX_CALLS",
+      "replace": "callsUsed(entries) > MAX_CALLS",
+      "why": "The maxCalls check counts the calls already made and not the new one, so the agent gets one call too many."
+    },
+    {
+      "invariant": "routesWithinBudget",
+      "find": ".size() > MAX_ROUTES)",
+      "replace": ".size() > MAX_ROUTES + 1)",
+      "why": "The maxRoutes check is off by one."
+    },
+    {
+      "invariant": "cellsWithinBudget",
+      "find": "cellsUsed(entries) + cellsOf(request) > MAX_CELLS",
+      "replace": "cellsUsed(entries) > MAX_CELLS",
+      "why": "The maxCells check leaves out the cells of the new request."
+    },
+    {
+      "invariant": "refusedMakesNoShot",
+      "find": "      captured' = captured,",
+      "replace": "      captured' = captured + cellsOf(request),",
+      "why": "A refused request still runs the capture."
+    },
+    {
+      "invariant": "ledgerInOrder",
+      "find": "call: entries.length() + 1,",
+      "replace": "call: entries.length(),",
+      "why": "The ledger numbers a call from 0, so two calls can share a number."
+    },
+    {
+      "invariant": "acceptedAreValid",
+      "find": "else if (request.reason == \"\") \"reason\"",
+      "replace": "else if (false) \"reason\"",
+      "why": "The harness accepts a request with no reason."
+    },
+    {
+      "invariant": "acceptedAreValid",
+      "find": "if (not(LISTED_SERVERS.contains(request.server))) \"server\"",
+      "replace": "if (false) \"server\"",
+      "why": "The harness accepts a dev server that .ndev.json does not list."
+    },
+    {
+      "invariant": "acceptedAreValid",
+      "find": "else if (not(request.routes.subseteq(CONCRETE_ROUTES))) \"route\"",
+      "replace": "else if (false) \"route\"",
+      "why": "The harness accepts a URL or a dynamic segment as a route."
+    },
+    {
+      "invariant": "visualPassNeedsShot",
+      "find": "else if (entries.select(e => e.outcome == \"failed\").length() > 0) \"not-run\"",
+      "replace": "else if (false) \"not-run\"",
+      "why": "judgedVisual keeps the agent's pass after a failed shot."
+    },
+    {
+      "invariant": "trivialNeverRefusedForBudget",
+      "find": "pure def budgetedFor(m: str): bool = m == \"agent\"",
+      "replace": "pure def budgetedFor(m: str): bool = true",
+      "why": "The trivial tier goes through the budgeted handler, so a large configured route list is refused."
+    }
+  ],
+  "actions": {
+    "init": {
+      "code": [
+        {
+          "file": "scripts/ndev/proof-run.mjs",
+          "lines": "L260-L261",
+          "pin": "85cf1de31b8c@3000b48dcbfd2ddb25216c52f37f1fa476c030f2"
+        },
+        {
+          "file": "scripts/ndev/proof-tools.mjs",
+          "lines": "L65-L66",
+          "pin": "07cfd62ee053@3000b48dcbfd2ddb25216c52f37f1fa476c030f2"
+        }
+      ]
+    },
+    "step": {
+      "code": [
+        {
+          "file": "scripts/ndev/proof-tools.mjs",
+          "lines": "L99-L99",
+          "pin": "9ababaa9effa@3000b48dcbfd2ddb25216c52f37f1fa476c030f2"
+        },
+        {
+          "file": "scripts/ndev/proof-run.mjs",
+          "lines": "L265-L266",
+          "pin": "1ce620531a8f@3000b48dcbfd2ddb25216c52f37f1fa476c030f2"
+        }
+      ]
+    },
+    "refuse": {
+      "code": [
+        {
+          "file": "scripts/ndev/proof-tools.mjs",
+          "lines": "L22-L63",
+          "pin": "43066d83aa2c@3000b48dcbfd2ddb25216c52f37f1fa476c030f2"
+        },
+        {
+          "file": "scripts/ndev/proof-tools.mjs",
+          "lines": "L77-L84",
+          "pin": "c185da10f01e@3000b48dcbfd2ddb25216c52f37f1fa476c030f2"
+        }
+      ]
+    },
+    "shoot": {
+      "code": [
+        {
+          "file": "scripts/ndev/proof-tools.mjs",
+          "lines": "L85-L92",
+          "pin": "381be686b35d@3000b48dcbfd2ddb25216c52f37f1fa476c030f2"
+        }
+      ]
+    },
+    "captureFails": {
+      "code": [
+        {
+          "file": "scripts/ndev/proof-tools.mjs",
+          "lines": "L93-L97",
+          "pin": "acc2c739704b@3000b48dcbfd2ddb25216c52f37f1fa476c030f2"
+        }
+      ]
+    },
+    "judge": {
+      "code": [
+        {
+          "file": "scripts/ndev/proof-run.mjs",
+          "lines": "L59-L68",
+          "pin": "356e2e80e166@3000b48dcbfd2ddb25216c52f37f1fa476c030f2"
+        },
+        {
+          "file": "scripts/ndev/proof-run.mjs",
+          "lines": "L279-L279",
+          "pin": "57f81c6d2369@3000b48dcbfd2ddb25216c52f37f1fa476c030f2"
+        }
+      ]
+    }
+  }
+}
