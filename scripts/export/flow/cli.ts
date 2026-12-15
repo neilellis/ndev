@@ -1740,6 +1740,7 @@ function refuseUnchanged(wf: Workflow, key: 'state' | 'mode' | 'steering', value
 }
 function goto(wf: Workflow, config: Config, args: Args) {
   const state = gotoState(args)
+  if (mover() === 'agent' && (wf.state === 'wait' || wf.state === 'done')) throw new Fail(1, `Refused: an agent cannot run goto in the state "${wf.state}". Nothing changed.`)
   refuseUnchanged(wf, 'state', state)
   return jumpTo(wf, config, 'goto', { state }, need(args, 'reason'))
 }

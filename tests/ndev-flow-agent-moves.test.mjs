@@ -138,3 +138,13 @@ test('a skip before the draft PR opens queues the move reason for when the PR op
   assert.equal(held.state().pendingMoves?.length, 1)
   assert.match(held.state().pendingMoves[0], /skip "interviewing".*requirements already clear/)
 })
+
+test('an agent goto is refused in wait and done, and changes nothing', t => {
+  for (const state of ['wait', 'done']) {
+    const held = fixture(t, { state, ...(state === 'wait' ? { previous: 'developing' } : {}) })
+    const r = held.flow('goto', 'ci', 'moving out')
+    assert.notEqual(r.status, 0)
+    assert.match(r.stderr, new RegExp(`state "${state}"`))
+    assert.equal(held.state().state, state)
+  }
+})
