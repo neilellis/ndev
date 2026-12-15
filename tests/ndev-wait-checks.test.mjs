@@ -23,7 +23,7 @@ function fixture(t, rollups, record = { state: 'ci' }, pr = {}) {
   lineage.forEach((sha, index) => {
     writeFileSync(join(root, `commit-${sha}.json`), JSON.stringify({ sha, parents: lineage[index + 1] ? [{ sha: lineage[index + 1] }] : [] }))
     const names = pr.earlier?.[sha]
-    if (names) writeFileSync(join(root, `api-${sha}.json`), JSON.stringify({ total_count: names.length, check_runs: names.map(([name, conclusion]) => ({ name, status: 'completed', conclusion: conclusion.toLowerCase() })) }))
+    if (names) writeFileSync(join(root, `api-${sha}.json`), JSON.stringify({ total_count: names.length, check_runs: names.map(([name, conclusion, suiteId]) => ({ name, status: 'completed', conclusion: conclusion.toLowerCase(), ...(suiteId !== undefined ? { check_suite: { id: suiteId } } : {}) })) }))
     const statuses = pr.earlierStatuses?.[sha]
     if (statuses) writeFileSync(join(root, `status-${sha}.json`), JSON.stringify({ statuses: statuses.map(([context, state]) => ({ context, state: state.toLowerCase() })) }))
   })
@@ -221,6 +221,23 @@ test('wait checks keeps a queued run even if a completed run has a newer started
 test('wait checks waits for StatusContext checks that ran on the earlier commit', t => {
   const statusOk = { __typename: 'StatusContext', context: 'ci/circleci', state: 'SUCCESS', targetUrl: 'https://circleci.com/1' }
   const f = fixture(t, [[green('lint')], [green('lint'), statusOk]], { state: 'ci' }, { earlier: { [EARLIER]: [['lint', 'SUCCESS']] }, earlierStatuses: { [EARLIER]: [['ci/circleci', 'SUCCESS']] } })
+  const result = wait(f, ['checks', '7', '--period', '1'])
+  assert.equal(result.status, 0, result.stdout || result.stderr)
+  assert.equal(result.json.result.attempts, 2)
+})
+
+test('wait checks distinguishes same-name CheckRun and StatusContext and multiple workflows on earlier commits', t => {
+  const statusOk = { __typename: 'StatusContext', context: 'codecov/patch', state: 'SUCCESS', targetUrl: 'https://codecov.io/1' }
+  const runPatch = run('codecov/patch', 'COMPLETED', 'SUCCESS', '2026-11-24T10:05:00Z', { workflowName: '' })
+  const buildTest = run('test', 'COMPLETED', 'SUCCESS', '2026-11-24T10:05:00Z', { workflowName: 'Build' })
+  const intTest = run('test', 'COMPLETED', 'SUCCESS', '2026-11-24T10:06:00Z', { workflowName: 'Integration' })
+  const f = fixture(t, [
+    [runPatch, buildTest],
+    [runPatch, statusOk, buildTest, intTest],
+  ], { state: 'ci' }, {
+    earlier: { [EARLIER]: [['codecov/patch', 'SUCCESS', 1], ['test', 'SUCCESS', 2], ['test', 'SUCCESS', 3]] },
+    earlierStatuses: { [EARLIER]: [['codecov/patch', 'SUCCESS']] },
+  })
   const result = wait(f, ['checks', '7', '--period', '1'])
   assert.equal(result.status, 0, result.stdout || result.stderr)
   assert.equal(result.json.result.attempts, 2)

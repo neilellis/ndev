@@ -24,6 +24,7 @@ export function newestRuns(items) {
 
 function newest(items) {
   return newestRuns(items).map(({ item, label, running }) => ({
+    kind: item.__typename === 'StatusContext' || item.context ? 'status' : 'run',
     label,
     name: [item.workflowName, label].filter(Boolean).join('/'),
     conclusion: item.conclusion || item.state || item.status || '',
@@ -39,7 +40,7 @@ export function settleChecks(number, pr, earlierNames = []) {
   const all = newest(pr.statusCheckRollup).sort((a, b) => a.name.localeCompare(b.name))
   const running = all.filter(check => check.running)
   const failed = all.filter(check => !check.running && !passing.has(check.conclusion))
-  const checks = all.map(({ running: unused, label: alsoUnused, ...check }) => check)
+  const checks = all.map(({ running: unused, label: alsoUnused, kind: unusedKind, ...check }) => check)
   const sha = pr.headRefOid
   const short = sha.slice(0, 8)
   const list = items => items.map(check => `${check.name} (${check.conclusion})${check.url ? ` ${check.url}` : ''}`).join(', ')
@@ -51,8 +52,22 @@ export function settleChecks(number, pr, earlierNames = []) {
       details: { pr: number, sha, checks },
     })
   }
-  const registered = new Set(all.map(check => check.label))
-  const missing = [...new Set(earlierNames)].filter(name => !registered.has(name)).sort()
+  const registeredByKind = new Map()
+  const registeredAny = new Map()
+  for (const check of all) {
+    const k = `${check.kind}\0${check.label}`
+    registeredByKind.set(k, (registeredByKind.get(k) ?? 0) + 1)
+    registeredAny.set(check.label, (registeredAny.get(check.label) ?? 0) + 1)
+  }
+  const missingSet = new Set()
+  for (const entry of earlierNames) {
+    const expected = typeof entry === 'string' ? { kind: 'any', label: entry, count: 1 } : entry
+    const have = expected.kind === 'any'
+      ? (registeredAny.get(expected.label) ?? 0)
+      : (registeredByKind.get(`${expected.kind}\0${expected.label}`) ?? 0)
+    if (have < (expected.count ?? 1)) missingSet.add(expected.label)
+  }
+  const missing = [...missingSet].sort()
   const ran = all.filter(check => check.conclusion !== 'SKIPPED')
   const problem = !all.length ? `No check has started yet on ${short}.`
     : !ran.length ? `Only skipped checks are on ${short}: ${list(all)}. Waiting for a check that ran.`
@@ -75,9 +90,17 @@ export const earlierCheckNames = (sha, found, statusFound) => {
   if (statusFound !== undefined && !Array.isArray(statusFound?.statuses)) {
     throw new CliError(1, `gh api returned an unusable commit status list for earlier commit ${sha}: ${JSON.stringify(statusFound).slice(0, 300)}.`, { repair: 'Run gh auth status and retry.' })
   }
-  const runNames = found.check_runs.filter(run => run.conclusion !== 'skipped').map(run => run.name)
-  const statusNames = (statusFound?.statuses ?? []).map(status => status.context).filter(Boolean)
-  return [...new Set([...runNames, ...statusNames])]
+  const runSuites = new Map()
+  for (const run of found.check_runs) {
+    if (run.conclusion === 'skipped' || !run.name) continue
+    const suites = runSuites.get(run.name) ?? new Set()
+    suites.add(run.check_suite?.id ?? '')
+    runSuites.set(run.name, suites)
+  }
+  const expected = [...runSuites.entries()].map(([label, suites]) => ({ kind: 'run', label, count: suites.size }))
+  const statusContexts = new Set((statusFound?.statuses ?? []).map(status => status.context).filter(Boolean))
+  for (const label of statusContexts) expected.push({ kind: 'status', label, count: 1 })
+  return expected
 }
 
 const newerRun = (a, b) => a.createdAt === b.createdAt ? a.databaseId > b.databaseId : a.createdAt > b.createdAt
