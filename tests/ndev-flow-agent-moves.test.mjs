@@ -100,7 +100,7 @@ test('one issue cannot goto past development alone while its PR carries another'
   assert.equal(held.state().state, 'developing')
 })
 
-for (const [state, args] of [['ci', ['finished-interview']], ['developing', ['interview']], ['blocked', ['add-migration', 'add_col']]]) {
+for (const [state, args] of [['ci', ['finished-interview']], ['developing', ['interview']], ['blocked', ['add-migration', 'add_col']], ['developing', ['authorise-review', '--head', 'abc1234', '--reason', 'extra']]]) {
   test(`${args[0]} in the state ${state} is refused, and the refusal names skip and goto`, t => {
     const held = fixture(t, { state, ...(state === 'blocked' ? { previous: 'developing', blocked: { message: 'm', at: 1 } } : {}) })
     const r = held.flow(...args)
@@ -128,4 +128,23 @@ test('checkpoint before the base check is refused, and the refusal names skip an
   assert.match(r.stderr, /finished-interview/)
   assert.match(r.stderr, /ndev flow skip/)
   assert.equal(held.state().state, 'developing')
+})
+
+test('a skip before the draft PR opens queues the move reason for when the PR opens', t => {
+  const held = fixture(t, { state: 'interviewing', prs: [], prTitle: 'Fix the thing' })
+  const r = held.flow('skip', 'requirements already clear')
+  assert.equal(r.status, 0, r.stdout + r.stderr)
+  assert.equal(held.state().state, 'developing')
+  assert.equal(held.state().pendingMoves?.length, 1)
+  assert.match(held.state().pendingMoves[0], /skip "interviewing".*requirements already clear/)
+})
+
+test('an agent goto is refused in wait and done, and changes nothing', t => {
+  for (const state of ['wait', 'done']) {
+    const held = fixture(t, { state, ...(state === 'wait' ? { previous: 'developing' } : {}) })
+    const r = held.flow('goto', 'ci', 'moving out')
+    assert.notEqual(r.status, 0)
+    assert.match(r.stderr, new RegExp(`state "${state}"`))
+    assert.equal(held.state().state, state)
+  }
 })

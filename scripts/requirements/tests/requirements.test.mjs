@@ -2190,6 +2190,38 @@ describe("file", () => {
     assert.equal(trace(root).status, 0);
   });
 
+  it("refuses, naming the links it cannot read, and changes nothing when the Trace holds an issue or pull request link that is not a full URL", () => {
+    const older = `- PR: ${PR12}\n- Issue: #91\n- PR: #92\n- File: src/**`;
+    const root = traced({ records: { [FILE]: record("0001", { trace: older, issues: [91], prs: [12, 92] }), [PARSER]: parser() } });
+    const before = readFileSync(path.join(root, DIR, FILE), "utf8");
+    const out = run(root, "file", "REQ-0001", "src/report.js");
+    assert.equal(out.status, 1);
+    assert.match(out.stderr, /REQ-0001 has trace links that are not full URLs, so nothing is written: "- Issue: #91", "- PR: #92"\. Rewrite each as a full URL, https:\/\/<host>\/<owner>\/<repo>\/issues\/<n> or https:\/\/<host>\/<owner>\/<repo>\/pull\/<n>, then run: ndev requirements file REQ-0001 src\/report\.js$/m);
+    assert.equal(readFileSync(path.join(root, DIR, FILE), "utf8"), before);
+  });
+
+  it("sync, link and decision refuse the same Trace, and change nothing", () => {
+    const older = `- PR: ${PR12}\n- Issue: #91\n- File: src/**`;
+    const root = traced({ records: { [FILE]: record("0001", { trace: older, issues: [91] }), [PARSER]: parser() } });
+    const before = readFileSync(path.join(root, DIR, FILE), "utf8");
+    const synced = run(root, "sync", "REQ-0001");
+    assert.equal(synced.status, 1);
+    assert.match(synced.stderr, /"- Issue: #91"\. Rewrite each as a full URL.*then run: ndev requirements sync REQ-0001$/m);
+    const linked = run(root, "link", "REQ-0001", "https://github.com/o/r/pull/30");
+    assert.equal(linked.status, 1);
+    assert.match(linked.stderr, /then run: ndev requirements link REQ-0001 https:\/\/github\.com\/o\/r\/pull\/30$/m);
+    assert.equal(readFileSync(path.join(root, DIR, FILE), "utf8"), before);
+  });
+
+  it("keeps the issues and prs numbers of the full URLs after the links are repaired", () => {
+    const older = `- PR: ${PR12}\n- Issue: #91\n- File: src/**`;
+    const root = traced({ records: { [FILE]: record("0001", { trace: older, issues: [91] }), [PARSER]: parser() } });
+    edit(root, (text) => text.replace("- Issue: #91", `- Issue: ${ISSUE5}`));
+    assert.equal(run(root, "file", "REQ-0001", "src/report.js").status, 0);
+    const text = readFileSync(path.join(root, DIR, FILE), "utf8");
+    assert.match(text, /^issues:\n  - 5\nprs:\n  - 12\n---/m);
+  });
+
   it("refuses a path outside the project, and check fails such a File line", () => {
     const root = traced();
     const out = run(root, "file", "REQ-0001", "../x.js");

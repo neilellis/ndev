@@ -41,9 +41,17 @@ function project() {
   const workflow = { issue: 7, repo: 'test/project', root: work, branch: 'feature', base: 'main', prs: [9], mode: 'light', steering: 'auto', state: 'developing', baseCheck: { exitCode: 0 }, noChecks: true, evidence: {}, history: [], followUps: [], migrations: [], attempts: 0, nudges: { count: 0 }, rev: 1 }
   const file = join(work, '.neil-dev.issue-7.json')
   writeFileSync(file, JSON.stringify({ version: 1, issue: 7, workflow }))
-  const checkpoint = (extra = {}) => run(work, process.execPath, [source, 'checkpoint', '--issue', '7', '--message', 'Second feature change', '--files', 'next.txt'], extra)
+  const gh = join(dir, 'fake-gh.sh')
+  writeFileSync(gh, `#!/bin/sh
+case "$1" in
+  pr-read) echo '{"number":9,"state":"open","merged":false,"head":{"ref":"feature"},"base":{"ref":"main"}}' ;;
+  *) echo "unexpected gh: $*" >&2; exit 9 ;;
+esac
+`)
+  chmodSync(gh, 0o755)
+  const checkpoint = (extra = {}) => run(work, process.execPath, [source, 'checkpoint', '--issue', '7', '--message', 'Second feature change', '--files', 'next.txt'], { NDEV_FLOW_GH: gh, ...extra })
   writeFileSync(join(work, 'next.txt'), 'next\n')
-  return { dir, origin, work, checkpoint, file }
+  return { dir, origin, work, checkpoint, file, gh }
 }
 function rebase(work) {
   git(work, 'switch', '-q', 'main')
@@ -111,7 +119,7 @@ test('a checkpoint refuses an unrelated staged path before committing', () => {
 
 function flow(project, args, extra = {}) {
   const script = `import * as flow from ${JSON.stringify(new URL('../flow/cli.ts', import.meta.url))}; try { console.log(JSON.stringify(flow.runFlow(process.argv.slice(1)))) } catch (error) { console.error([error.message, error.repair].filter(Boolean).join(" Repair: ")); process.exitCode = error.code || 1 }`
-  return run(project.work, process.execPath, ['--input-type=module', '-e', script, '--', ...args], extra)
+  return run(project.work, process.execPath, ['--input-type=module', '-e', script, '--', ...args], { ...(project.gh ? { NDEV_FLOW_GH: project.gh } : {}), ...extra })
 }
 test('status resolves the selected PR and refuses an unrelated PR without touching the record', () => {
   const p = project()
@@ -170,6 +178,7 @@ pr-edit) cp "$4" "$PR_BODY" ;;
 feedback) [ -z "$FEEDBACK" ] || cat "$FEEDBACK" ;;
 comment|subissues|pr-ready) echo '{"ok":true}' ;;
 commit-checks) if [ -n "$MOVE_DURING_CHECKS" ]; then git commit --allow-empty -qm 'New head while reading checks'; git push -q origin HEAD:feature; fi; echo '{"check_runs":[{"name":"ci","status":"completed","conclusion":"success"}],"statuses":[]}' ;;
+branch-runs) if [ -n "$BRANCH_RUNS_FAIL" ]; then echo "$BRANCH_RUNS_FAIL" >&2; exit 41; fi; if [ -n "$BRANCH_RUNS" ]; then cat "$BRANCH_RUNS"; else echo '{"id":1,"workflow_id":1,"name":"ci","event":"push","status":"completed","conclusion":"success","head_sha":"abc","url":"https://github.com/test/project/actions/runs/1","created_at":"2026-12-10T00:00:00Z","active":true}'; fi ;;
 *) echo "Unsupported gh command $*" >&2; exit 22 ;;
 esac
 `)
@@ -414,6 +423,84 @@ test('the code review checks the base North Star without copying it into reviewe
     assert.doesNotMatch(dispatched, /Fixture statement kept out/)
   }
 })
+test('flow start reads the last build of main from GitHub and puts a red main first, with a subagent to fix it', () => {
+  const p = project()
+  const fake = services(p)
+  rmSync(p.file)
+  git(p.work, 'switch', '-q', 'main')
+  const checks = join(p.work, 'scripts/ndev/workflow')
+  mkdirSync(checks, { recursive: true })
+  for (const name of ['fast-checks', 'pre-commit-check', 'pre-push-check', 'pre-ready-check']) writeFileSync(join(checks, name + '.sh'), 'exit 0\n')
+  git(p.work, 'add', 'scripts')
+  git(p.work, 'commit', '-qm', 'Install workflow checks')
+  git(p.work, 'push', '-q', 'origin', 'main')
+  const runs = join(p.dir, 'runs.jsonl')
+  const at = (id, workflow, name, event, status, conclusion, created, active = true) => JSON.stringify({ id, workflow_id: workflow, name, event, status, conclusion, head_sha: 'f00dfeed', url: `https://github.com/test/project/actions/runs/${id}`, created_at: created, active })
+  writeFileSync(runs, [
+    at(60, 1, 'ndev checks', 'push', 'in_progress', null, '2026-12-11T10:00:00Z'),
+    at(59, 1, 'ndev checks', 'push', 'completed', 'cancelled', '2026-12-11T09:00:00Z'),
+    at(58, 2, 'Deploy docs', 'push', 'completed', 'success', '2026-12-11T08:00:00Z'),
+    at(57, 1, 'ndev checks', 'push', 'completed', 'failure', '2026-12-11T07:00:00Z'),
+    at(56, 3, 'Nightly', 'schedule', 'completed', 'failure', '2026-12-10T02:00:00Z'),
+    at(55, 3, 'Nightly', 'schedule', 'completed', 'success', '2026-12-09T02:00:00Z'),
+    at(54, 4, 'PR checks', 'pull_request', 'completed', 'failure', '2026-12-11T06:00:00Z'),
+    at(53, 5, 'Deleted CI', 'push', 'completed', 'failure', '2026-12-11T05:00:00Z', false),
+  ].join('\n') + '\n')
+  const args = ['start', '7', '--short-name', 'test-claim']
+  const red = JSON.parse(output(flow(p, args, { ...fake, BRANCH_RUNS: runs })))
+  assert.match(red.root, /7-test-claim$/)
+  assert.ok(existsSync(join(red.root, '.neil-dev.issue-7.json')))
+  const first = red.text.split('\n')[0]
+  assert.match(first, /^The last build of main failed/)
+  assert.match(red.text, /ndev checks.*actions\/runs\/57/)
+  assert.match(red.text, /Nightly.*actions\/runs\/56/)
+  assert.doesNotMatch(red.text, /runs\/58|runs\/54|PR checks|runs\/53|Deleted CI/)
+  assert.match(red.text, /newer run.*actions\/runs\/60/)
+  assert.match(red.text, /before any other work/i)
+  assert.match(red.text, /subagent/)
+  assert.match(red.next, /^Fix main before any other work/)
+  assert.match(red.next, /subagent/)
+  assert.match(red.next, /already fixes it, start no other/)
+  assert.match(red.next, /exactly ndev flow hotfix fix-main-f00dfee\b/)
+  assert.doesNotMatch(red.next, /branch-ci/)
+  const runReads = () => readFileSync(fake.GH_LOG, 'utf8').split('\n').filter(line => line.startsWith('branch-runs'))
+  assert.deepEqual(runReads(), ['branch-runs main --event push --event schedule --event workflow_dispatch'])
+  const resumed = JSON.parse(output(flow(p, args, { ...fake, BRANCH_RUNS: runs })))
+  assert.equal(resumed.root, red.root)
+  assert.equal(runReads().length, 1)
+})
+test('flow start says a green main passed, and an unreadable main is unknown, never green', () => {
+  const start = extra => {
+    const p = project()
+    const fake = services(p)
+    rmSync(p.file)
+    const checks = join(p.work, 'scripts/ndev/workflow')
+    mkdirSync(checks, { recursive: true })
+    for (const name of ['fast-checks', 'pre-commit-check', 'pre-push-check', 'pre-ready-check']) writeFileSync(join(checks, name + '.sh'), 'exit 0\n')
+    return JSON.parse(output(flow(p, ['start', '7', '--short-name', 'test-claim'], { ...fake, ...extra(p) })))
+  }
+  const green = start(() => ({}))
+  assert.match(green.text.split('\n')[0], /^The last build of main passed: ci\.$/)
+  assert.doesNotMatch(green.text, /before any other work|subagent/)
+  assert.doesNotMatch(green.next, /Fix main/)
+  const unread = start(() => ({ BRANCH_RUNS_FAIL: 'API rate limit exceeded' }))
+  assert.match(unread.text.split('\n')[0], /^The last build of main is unknown: .*API rate limit exceeded/)
+  assert.doesNotMatch(unread.text, /passed/)
+  assert.match(unread.text, /github\.com\/test\/project\/actions\?query=branch%3Amain/)
+  const unfinished = start(p => {
+    const runs = join(p.dir, 'runs.jsonl')
+    writeFileSync(runs, JSON.stringify({ id: 9, workflow_id: 1, name: 'ci', event: 'push', status: 'queued', conclusion: null, head_sha: 'abc', url: 'https://github.com/test/project/actions/runs/9', created_at: '2026-12-11T00:00:00Z' }) + '\n')
+    return { BRANCH_RUNS: runs }
+  })
+  assert.match(unfinished.text.split('\n')[0], /^The last build of main is unknown: no run on main has finished/)
+  assert.doesNotMatch(unfinished.text, /passed/)
+  const crowded = start(p => {
+    const runs = join(p.dir, 'runs.jsonl')
+    writeFileSync(runs, Array.from({ length: 100 }, (_, i) => JSON.stringify({ id: 1000 - i, workflow_id: 1, name: 'ci', event: 'push', status: 'completed', conclusion: 'success', head_sha: 'abc', url: `https://github.com/test/project/actions/runs/${1000 - i}`, created_at: new Date(Date.UTC(2026, 11, 11) - i * 60000).toISOString(), active: true })).join('\n') + '\n')
+    return { BRANCH_RUNS: runs }
+  })
+  assert.match(crowded.text.split('\n')[0], /^The last build of main is unknown: the newest 100 push runs passed \(ci\), but they can hide an older workflow/)
+})
 test('starting from the base uses the Orca worktree receipt and defers the draft PR', () => {
   const p = project()
   const fake = services(p)
@@ -455,6 +542,17 @@ test('green checks cannot advance a PR whose GitHub head differs from local HEAD
   assert.equal(JSON.parse(readFileSync(p.file, 'utf8')).workflow.rev, 1)
   const live = JSON.parse(output(flow(p, ['finished-checks'], fake)))
   assert.equal(live.workflow.evidence.checks.sha, git(p.work, 'rev-parse', 'HEAD'))
+})
+test('finished-checks from finishing stays in finishing when smoke evidence exists for HEAD, and goes to smoke when it is for an older commit', () => {
+  const p = project()
+  const fake = services(p)
+  const head = git(p.work, 'rev-parse', 'HEAD')
+  setRecord(p, { state: 'finishing', changeTypes: ['docs'], evidence: { smoke: { sha: head, text: 'skipped by the human: no preview' } } })
+  const kept = JSON.parse(output(flow(p, ['finished-checks'], fake)))
+  assert.equal(kept.workflow.state, 'finishing')
+  assert.equal(kept.workflow.evidence.checks.sha, head)
+  setRecord(p, { state: 'finishing', evidence: { smoke: { sha: 'a'.repeat(40), text: 'old' } } })
+  assert.equal(JSON.parse(output(flow(p, ['finished-checks'], fake))).workflow.state, 'smoke')
 })
 test('ci guidance names the one ndev wait checks command, and never the shell helper', () => {
   const p = project()
@@ -1451,6 +1549,46 @@ test('on enables a stopped workflow in the same state and gives the next step ag
   assert.match(human.stdout, /Next: /)
 })
 
+test('off records the agent that ran it and never claims a human did', () => {
+  const p = project()
+  const fake = services(p)
+  const result = answer(cli(p, ['off'], fake))
+  assert.equal(recordOf(p).off.by, 'agent')
+  assert.equal(recordOf(p).off.reason, 'Disabled by the agent.')
+  assert.match(result.text, /Off for this issue, by the agent: Disabled by the agent\./)
+  assert.doesNotMatch(JSON.stringify(recordOf(p).off), /human/)
+})
+
+test('off keeps the reason it is given and records the agent beside it', () => {
+  const p = project()
+  const fake = services(p)
+  answer(cli(p, ['off', 'Pause for the demo'], fake))
+  assert.deepEqual({ ...recordOf(p).off, at: 0 }, { at: 0, reason: 'Pause for the demo', by: 'agent' })
+})
+
+test('off run in a terminal records the human', () => {
+  const p = project()
+  const fake = services(p)
+  const command = `import { runFlow } from ${JSON.stringify(new URL('../flow/cli.ts', import.meta.url))}; Object.defineProperty(process.stdin, 'isTTY', {value:true}); Object.defineProperty(process.stderr, 'isTTY', {value:true}); console.log(JSON.stringify(runFlow(['off'])))`
+  output(spawnSync(process.execPath, ['--input-type=module', '-e', command], { cwd: p.work, env: { ...env, ...fake }, encoding: 'utf8', input: '' }))
+  assert.equal(recordOf(p).off.by, 'human')
+  assert.equal(recordOf(p).off.reason, 'Disabled by the human.')
+})
+
+test('checkpoint refuses a PR that was merged without the new commits and names the follow-up PR path', () => {
+  const p = project()
+  const fake = services(p)
+  const merged = join(p.dir, 'merged-pr.json')
+  writeFileSync(merged, JSON.stringify({ number: 9, state: 'closed', merged: true }))
+  writeFileSync(join(p.work, 'next.txt'), 'late fix\n')
+  const before = git(p.work, 'rev-parse', 'HEAD')
+  const { message, repair } = refusal(cli(p, ['checkpoint', '--message', 'Late fix', '--file', 'next.txt'], { ...fake, REPAIR_PR: merged }), 1)
+  assert.match(message, /PR #9 is merged/)
+  assert.match(repair, /git switch -c <follow-up-branch>/)
+  assert.match(repair, /ndev flow repair --issue 7 --pr <new-pr>/)
+  assert.equal(git(p.work, 'rev-parse', 'HEAD'), before)
+})
+
 test('finished-interview runs the base check of light and heavy mode and returns a failed check for retry', () => {
   for (const [mode, script] of [['light', 'pre-commit-check.sh'], ['heavy', 'pre-push-check.sh']]) {
     const p = project()
@@ -1621,6 +1759,7 @@ test('hotfix files its issue in its own worktree with a deferred draft PR and le
   assert.equal(logged(fake.GH_LOG, 'issue-new').length, 1)
   assert.equal(readFileSync(fake.ORCA_LOG, 'utf8').match(/worktree create/g).length, 1)
   assert.equal(answer(cli(p, ['status'], fake)).issue, 7)
+  assert.equal(readFileSync(fake.GH_LOG, 'utf8').split('\n').filter(line => line.startsWith('branch-runs')).length, 0)
 })
 
 test('hotfix in a straw_man project files the issue and commits directly on the base without a worktree or PR', () => {
@@ -1661,6 +1800,8 @@ test('create files one issue and starts it with the requested mode', () => {
   assert.equal(made.workflow.mode, 'heavy')
   assert.equal(JSON.parse(readFileSync(join(made.root, '.neil-dev.issue-40.json'), 'utf8')).workflow.mode, 'heavy')
   assert.equal(logged(fake.GH_LOG, 'issue-new').length, 1)
+  assert.equal(readFileSync(fake.GH_LOG, 'utf8').split('\n').filter(line => line.startsWith('branch-runs')).length, 1)
+  assert.match(made.text, /^The last build of main passed: ci\./)
 })
 
 test('an interview refuses an answer to a round it no longer holds and advances only when it finishes', () => {
@@ -1719,6 +1860,53 @@ test('blocked saves the phase, flags the Orca workspace and raises one alert, an
   const after = readFileSync(fake.ORCA_LOG, 'utf8')
   assert.equal(after.match(/display notification/g).length, 1)
   assert.match(after.slice(raised.length), /worktree set.*--read\b/)
+})
+
+test('a checkpoint while blocked commits and pushes other work, and the block stays', () => {
+  const p = project()
+  const fake = services(p)
+  answer(cli(p, ['blocked', '--message', 'Need the API key'], fake))
+  answer(cli(p, ['checkpoint', '--message', 'Fix the new defect', '--file', 'next.txt'], fake))
+  assert.equal(git(p.work, 'log', '-1', '--format=%s'), 'Fix the new defect')
+  assert.equal(git(p.origin, 'rev-parse', 'feature'), git(p.work, 'rev-parse', 'HEAD'))
+  const wf = recordOf(p)
+  assert.equal(wf.state, 'blocked')
+  assert.equal(wf.previous, 'developing')
+  assert.equal(wf.blocked.message, 'Need the API key')
+})
+
+test('a checkpoint while blocked before the base check is refused as in developing', () => {
+  const p = project()
+  const fake = services(p)
+  answer(cli(p, ['blocked', '--message', 'Need the API key'], fake))
+  setRecord(p, { baseCheck: undefined })
+  const before = git(p.work, 'rev-parse', 'HEAD')
+  assert.match(refusal(cli(p, ['checkpoint', '--message', 'Code before the base check', '--file', 'next.txt'], fake), 1).message, /needs its base check/)
+  assert.equal(git(p.work, 'rev-parse', 'HEAD'), before)
+  assert.equal(recordOf(p).state, 'blocked')
+})
+
+test('a checkpoint is refused while the plan waits for sign-off', () => {
+  const p = project()
+  const fake = services(p)
+  setRecord(p, { mode: 'heavy', steering: 'interactive', state: 'blocked', previous: 'developing', blocked: { message: 'Sign off the plan', at: Date.now(), group: 'plan' }, history: [{ at: Date.now(), tool: 'finishedPlan', from: 'planning', to: 'blocked' }] })
+  const before = git(p.work, 'rev-parse', 'HEAD')
+  assert.match(refusal(cli(p, ['checkpoint', '--message', 'Code before sign-off', '--file', 'next.txt'], fake), 1).message, /sign-off/)
+  assert.equal(git(p.work, 'rev-parse', 'HEAD'), before)
+  assert.equal(recordOf(p).state, 'blocked')
+})
+
+test('an unblock from a terminal leaves the workflow to the agent session that owns it', () => {
+  const p = project()
+  const fake = services(p)
+  answer(cli(p, ['blocked', '--message', 'Need the API key'], fake))
+  setRecord(p, { owner: { session: 'session-A', at: Date.now() - 20 * 60_000 } })
+  const terminal = { ...fake, ORCA_AGENT_SESSION_ID: '' }
+  answer(cli(p, ['unblock', 'Key added'], terminal))
+  assert.equal(recordOf(p).state, 'developing')
+  assert.equal(recordOf(p).owner.session, 'session-A')
+  answer(cli(p, ['checkpoint', '--message', 'Use the key', '--file', 'next.txt'], fake))
+  assert.equal(git(p.work, 'log', '-1', '--format=%s'), 'Use the key')
 })
 
 test('follow-up runs each mode through ndev without filing a duplicate', () => {
@@ -1898,7 +2086,7 @@ test('after three real rounds the agent authorises one review of HEAD, and finis
   }
   const sha = headOf(p)
   const origin = git(p.origin, 'rev-parse', 'feature')
-  assert.match(JSON.parse(output(flow(p, ['status'], fake))).next, /3 review rounds.*ndev flow authorise-review --head <full HEAD commit id> --reason.*--waive-review/)
+  assert.match(JSON.parse(output(flow(p, ['status'], fake))).next, new RegExp(`3 review rounds.*cd ${p.work} && ndev flow authorise-review --head ${sha} --reason "<why>" --issue 7.*--waive-review`))
   assert.equal(starts(fake), 3)
   authorised(p, fake, sha)
   const held = recordOf(p)
@@ -1943,6 +2131,107 @@ test('the agent that owns the workflow authorises one review itself, with no typ
   assert.equal(recordOf(p).owner.session, 'orca-worker')
   assert.equal(starts(fake), 1)
   assert.doesNotMatch(logged(fake.GH_LOG, 'comment').at(-1), /typed phrase/)
+})
+
+test('the review-limit text prints the ready command with the real HEAD and the worktree, and says not to call blocked', () => {
+  const { p, fake, sha } = atTheLimit()
+  const { next } = answer(cli(p, ['status'], fake))
+  assert.ok(next.includes(`cd ${p.work} && ndev flow authorise-review --head ${sha} --reason "<why>" --issue 7`), next)
+  assert.doesNotMatch(next, /<full HEAD commit id>/)
+  assert.match(next, /Do not call blocked to ask for authorise-review.*stay in reviewing/)
+  assert.doesNotMatch(next, /If only the human can answer a question, call blocked/)
+})
+
+test('authorise-review also works in the state blocked (then reviewing), and clears the block', () => {
+  const { p, fake, sha } = atTheLimit({ state: 'blocked', previous: 'reviewing', blocked: { message: 'Run authorise-review for me', at: 1, group: 'agent' } })
+  const result = answer(cli(p, authoriseArgs(sha).slice(1), fake))
+  assert.match(result.text, new RegExp(`Authorised one review of ${sha}`))
+  assert.match(result.text, /Unblocked the issue/)
+  const held = recordOf(p)
+  assert.equal(held.state, 'reviewing')
+  assert.equal(held.previous, undefined)
+  assert.equal(held.blocked, undefined)
+  assert.equal(held.reviewAuthorisation.sha, sha)
+  assert.deepEqual(held.history.at(-1) && [held.history.at(-1).tool, held.history.at(-1).from, held.history.at(-1).to], ['authoriseReview', 'blocked', 'reviewing'])
+  assert.equal(starts(fake), 1)
+})
+
+test('authorise-review in a block that does not come from reviewing names the unblock command', () => {
+  const { p, fake, sha } = atTheLimit({ state: 'blocked', previous: 'ci', blocked: { message: 'Need a key', at: 1, group: 'agent' } })
+  const before = readFileSync(p.file, 'utf8')
+  const refused = refusal(cli(p, authoriseArgs(sha).slice(1), fake), 1)
+  assert.match(`${refused.message} ${refused.repair}`, /#7 is blocked \(then ci\).*ndev flow unblock --issue 7 "<what changed>".*authorise-review/s)
+  assert.equal(readFileSync(p.file, 'utf8'), before)
+})
+
+test('status and the authorise answer print the review dispatch and the exact wait with what its exit codes mean', () => {
+  const { p, fake, sha } = atTheLimit()
+  const wait = 'ndev wait agent dispatch:dispatch-1 --issue 7 --timeout 1200'
+  const result = answer(cli(p, authoriseArgs(sha).slice(1), fake))
+  const status = answer(cli(p, ['status'], fake))
+  for (const text of [result.text, status.next]) {
+    assert.ok(text.includes(wait), text)
+    assert.match(text, /exit 3.*timed out.*still run.*run the same wait again/s)
+    assert.match(text, /exit 0.*report/s)
+  }
+})
+
+test('a checkpoint in reviewing, where no reviewer starts, does not use up a review round', () => {
+  const p = project()
+  const fake = { ...services(p), ORCA_ENVIRONMENT: '' }
+  output(flow(p, ['finished-development', '--issue', '7'], fake))
+  for (const round of [2, 3, 4, 5]) {
+    writeFileSync(join(p.work, 'next.txt'), `round ${round}\n`)
+    output(flow(p, ['checkpoint', '--file', 'next.txt', '--message', `Fix for round ${round}`], fake))
+  }
+  const held = recordOf(p)
+  assert.equal(held.reviewRounds, 0)
+  assert.ok(held.exportReview.runs.every(run => !run.pid && !run.dispatchId))
+  const status = JSON.parse(output(flow(p, ['status'], fake)))
+  assert.doesNotMatch(status.next, /No more reviews will start/)
+  assert.equal(held.exportReview.sha, headOf(p))
+})
+
+function mergedPr(p, { base, merged = true }) {
+  const file = join(p.dir, 'merged-pr.json')
+  writeFileSync(file, JSON.stringify({ number: 9, state: 'closed', merged, base: { ref: base }, head: { crossRepository: false, sha: headOf(p), ref: 'feature' }, body: 'Closes #7', created_at: '2026-01-01T00:00:00Z' }))
+  return { REPAIR_PR: file }
+}
+const deadBase = /PR #9 merged into neilellis\/issue-63, which is not main, and HEAD [0-9a-f]{40} is not on origin\/main.*the work is not on main.*git rebase --onto origin\/main origin\/neilellis\/issue-63.*open one new PR to main.*Closes #7.*ndev flow repair --issue 7 --pr <new pr>/s
+
+test('status says that a PR merged into a dead base left the work off the default branch, and names the repair', () => {
+  const p = project()
+  const fake = services(p)
+  setRecord(p, { state: 'reviewing' })
+  const status = JSON.parse(output(flow(p, ['status'], { ...fake, ...mergedPr(p, { base: 'neilellis/issue-63' }) })))
+  assert.match(status.text, deadBase)
+})
+
+test('status stays quiet about a PR merged into another base when HEAD is already on the default branch', () => {
+  const p = project()
+  const fake = services(p)
+  setRecord(p, { state: 'reviewing' })
+  git(p.work, 'push', '-q', 'origin', 'feature:main')
+  const status = JSON.parse(output(flow(p, ['status'], { ...fake, ...mergedPr(p, { base: 'neilellis/issue-63' }) })))
+  assert.doesNotMatch(status.text, /is not on origin\/main/)
+})
+
+test('finished-review refuses to push or ready a merged PR, and names the repair for a dead base', () => {
+  const p = project()
+  const fake = services(p)
+  setRecord(p, { state: 'reviewing' })
+  refusedFinish(p, fake, deadBase, mergedPr(p, { base: 'neilellis/issue-63' }))
+  refusedFinish(p, fake, /PR #9 is already merged into main.*nothing to push or mark ready.*ndev flow done/s, mergedPr(p, { base: 'main' }))
+})
+
+test('done refuses a PR merged into a dead base instead of recording the work as merged', () => {
+  const p = project()
+  const fake = services(p)
+  setRecord(p, { state: 'finishing', remembered: 'x', hooks: { remember: { firedAt: 1, result: 'wiki' } } })
+  const refused = flow(p, ['done', '--message', 'Done'], { ...fake, ...mergedPr(p, { base: 'neilellis/issue-63' }) })
+  assert.equal(refused.status, 1, refused.stdout)
+  assert.match(refused.stderr, deadBase)
+  assert.equal(recordOf(p).state, 'finishing')
 })
 
 test('authorise-review refuses anything but the unreviewed full HEAD at the round limit in Orca', () => {
