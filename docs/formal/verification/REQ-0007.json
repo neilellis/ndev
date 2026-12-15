@@ -1,0 +1,30 @@
+{
+  "requirement": "REQ-0007",
+  "checks": [
+    {
+      "name": "triage worker terminal release and cap tests",
+      "run": [
+        "node",
+        "--test",
+        "tests/ndev-triage.test.mjs"
+      ],
+      "files": [
+        "tests/ndev-triage.test.mjs"
+      ],
+      "proof": "^ℹ pass [1-9]\\d*$"
+    }
+  ],
+  "judgement": {
+    "verdict": "no-counter-example",
+    "by": "Fresh Antigravity research subagent",
+    "evidence": "Verdict: `no-counter-example`\n\n### Files read\n- `/Users/neil/orca/workspaces/ndev/issue-340/scripts/ndev/triage.mjs` (lines 1–760)\n- `/Users/neil/orca/workspaces/ndev/issue-340/tests/ndev-triage.test.mjs` (lines 1–607)\n\n### Cases tried\n\n1. **Terminal release when a group becomes done** (`scripts/ndev/triage.mjs`: `releaseTerminal` lines 411–420; `refresh` lines 585–640)\n   - **Normal completion**: Checked all transitions to `g.status = 'done'`. Line 609 in `refresh` is the only place a group becomes `'done'` (from `task.status` in `['complete', 'completed', 'done', 'succeeded']` or `workerStates` in `['completed', 'done', 'succeeded', 'finished']`). Line 625 immediately calls `releaseTerminal(root, state, g)` in the same pass, before `launch(root, state)` at line 640 starts any dependent/queued worker.\n   - **Idempotency on subsequent refreshes**: Once `releaseTerminal` succeeds, `group.terminalReleased = true` (line 414), so subsequent `refresh` calls skip `releaseTerminal` (line 625).\n   - **Failed release retry**: If `worker-release` throws, `releaseTerminal` catches it, leaves `group.terminalReleased` unset, and records `group.releaseError` (lines 416–419). Because line 586 iterates over `['running', 'done'].includes(g.status)`, a subsequent `refresh` retries `releaseTerminal`.\n   - **Transition from `lifecycleConflict` to `done`**: Lines 603–607 clear `lifecycleConflict`/`error`/`stalled`, line 609 sets `g.status = 'done'`, and line 625 calls `releaseTerminal`.\n\n2. **Error naming cap and repair when a worker cannot start at >= 256 terminals** (`scripts/ndev/triage.mjs`: `terminalCapNote` lines 399–410; `launch` lines 530–564)\n   - **Boundary and above-cap counts (`totalCount === 256`, `totalCount > 256`)**: `terminalCap = 256` (line 399); `used < terminalCap` (line 405) is false for `256` and any integer `> 256`, returning both `text` (naming `${used} of 256 terminals in use`) and `repair` (naming `orca orchestration worker-list --terminal-state reclaimable --json`, `orca orchestration worker-release --dispatch <id>`, and `ndev triage launch`). `launch` appends `cap.text` to `g.error` (line 559) and throws `CliError` with `message` containing `g.error` and `repair: cap.repair` (line 562).\n   - **Below cap (`totalCount < 256`)**: Returns `undefined`; error does not blame the cap.\n   - **Different worker-start failure shapes**: Both non-zero `orca` exit / `ok: false` (thrown by `orca()` at line 74) and `ok: true` with `r.state !== 'ready'` or missing `dispatchId` (thrown by `readReceipt` at line 533) are rethrown by `mutation()` and caught at line 539, calling `terminalCapNote`.\n   - **Failure with live/unverifiable dispatch**: Even when `receipt.dispatchId` is present with `verdict !== 'exited'` (lines 543–552), execution still reaches `terminalCapNote` at line 558 and throws `stopped` with the cap and repair.\n   - **All entry points**: `groups` (non-`--dry-run`, line 728), `launch` (line 742, including `--retry-of`), `refresh` (line 640), and `tickTriage` (line 759) all dispatch through `launch()` lines 531–564 and propagate `stopped` via `updateAndView`.\n\n### What could not be judged from these files\n- **Real `orca` CLI schemas and remote routing**:\n  - Whether `orca terminal list --json` always returns an integer `result.totalCount` (if `totalCount` is missing or non-integer, line 405 returns `undefined`).\n  - Whether `orca orchestration worker-release --dispatch <id> --environment <workerHost>` works for remote workers when `workerHost !== state.host` (all other `orchestration` calls in `triage.mjs` target `state.host` with `--on <remote>` where applicable, and `state.coordinatorTerminal` is a handle created on `state.host`).\n  - Whether `orca` can report a finished worker/task with a status string outside the sets on line 609.\n- **Error rendering outside `triage.mjs`**: `CliError` is imported from `./common.mjs` (not a linked file), so how `error.repair` is formatted in human-readable CLI output could not be verified here.\n- **Pre-worker coordinator terminal creation (`panelLaunch`)**: Line 452 creates a coordinator terminal before `run-create` without `terminalCapNote`; that occurs before any worker start, so it was not treated as a counter-example to worker start failure.\n- **Watcher retry after a failed release on the final group**: If `releaseTerminal` fails on the last group, `launch` transitions `state.phase` to `'done'` (line 566); `tickTriage` stops polling once `state.phase !== 'running'` (line 756), so retrying that failed release requires a manual `ndev triage refresh`.\n",
+    "commit": "aee96846e21b030bf7d7e79aa48af118b89f0ce0",
+    "covers": {
+      "statement": "sha256:a7cf21e04517a7060fcc5bf759133c0256358f9104d0a31f236bce996ab4f12a",
+      "code scripts/ndev/triage.mjs": "sha256:e6f64ecb30956381b89dc8a9d0e343ad482b70ae99754cfe91cd41ddf55bec2f",
+      "code tests/ndev-triage.test.mjs": "sha256:94cdcc34e6271fc1caed294f7b3e5eda0397995e91db43047de3f91df13423d1",
+      "checks": "sha256:feedf0a1a42820d7535b2ac9b69ca7ea5bfd20fe12c87c29405f6bb1cc2cb89d",
+      "check test tests/ndev-triage.test.mjs": "sha256:94cdcc34e6271fc1caed294f7b3e5eda0397995e91db43047de3f91df13423d1"
+    }
+  }
+}
