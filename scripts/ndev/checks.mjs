@@ -55,6 +55,7 @@ export function settleChecks(number, pr, earlierNames = []) {
   const registeredByKind = new Map()
   const registeredAny = new Map()
   for (const check of all) {
+    if (check.conclusion === 'SKIPPED') continue
     const k = `${check.kind}\0${check.label}`
     registeredByKind.set(k, (registeredByKind.get(k) ?? 0) + 1)
     registeredAny.set(check.label, (registeredAny.get(check.label) ?? 0) + 1)
