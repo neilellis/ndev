@@ -77,7 +77,7 @@ export type Workflow = {
   releasedAt?: number
   evidence: { review?: Evidence; checks?: Evidence & { byHuman?: boolean }; smoke?: Evidence }
   // /flow off: the record stays, and the tools and reminders stop.
-  off?: { at: number; reason: string }
+  off?: { at: number; reason: string; by?: 'human' | 'agent' }
   // A skip of setup: the commits go on without the missing check scripts.
   noChecks?: boolean
   // The heartbeat saw every PR merged or closed, so it reads GitHub no more.
