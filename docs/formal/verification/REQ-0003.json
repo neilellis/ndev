@@ -1,0 +1,32 @@
+{
+  "requirement": "REQ-0003",
+  "checks": [
+    {
+      "name": "base branch last build check on flow start and create",
+      "run": [
+        "node",
+        "--test",
+        "--test-name-pattern",
+        "last build of main",
+        "scripts/export/tests/ndev-workflow.test.mjs"
+      ],
+      "files": [
+        "scripts/export/tests/ndev-workflow.test.mjs"
+      ],
+      "proof": "^ℹ pass [1-9]\\d*$"
+    }
+  ],
+  "judgement": {
+    "verdict": "no-counter-example",
+    "by": "Fresh Antigravity research subagent",
+    "evidence": "no-counter-example\n\n### What I read\n- `scripts/export/flow/cli.ts`: `dispatchFlow` (lines 2182–2226), `publicStart` (lines 2025–2088), `baseBuild` (lines 2092–2124), `leadWith` (lines 2125–2129), `started` (lines 751–808), `report` (lines 692–704), and `ghRun` (lines 214–219).\n- `scripts/github/gh.sh`: `branch-runs` (lines 684–711), `gh_first` (lines 234–261), and the cache dispatch (lines 398–402).\n- `scripts/export/tests/ndev-workflow.test.mjs`: the `last build of main` tests (lines 418–495) and fake `gh.sh` harness (lines 149–176).\n\n### Cases tried\n1. **Entry points (`ndev flow start` and `ndev flow create`)**:\n   - Both `start` (without `--pr`) and `create` enter `publicStart(root, config, args, false)` (`cli.ts:2214–2225`).\n   - When no existing issue workflow record is found (`!existing`), `publicStart` calls `baseBuild(root, repo, base, issue)` (`cli.ts:2080`) and wraps the result of `started` with `leadWith(..., build)` in both the `inOrca()` and non-Orca return paths (`cli.ts:2083–2087`), including `straw_man` (`direct: true`) projects.\n   - Resuming an existing issue (`existing` truthy) skips `baseBuild`, matching \"starts work on a new issue\".\n2. **No local build or check for base-branch state**:\n   - `baseBuild` only invokes `ghRun(root, repo, ['branch-runs', base, '--event', 'push', '--event', 'schedule', '--event', 'workflow_dispatch'])` (`cli.ts:2101`). It runs no local build or check script.\n3. **Workflow and event filtering, newest completed run per workflow**:\n   - `gh.sh branch-runs` lists workflows (with `gh` first and REST `--paginate` fallback) to compute `active` IDs (`gh.sh:695–697`), fetches up to 100 runs per requested event (`push`, `schedule`, `workflow_dispatch`) on `branch=$b` (with `exclude_pull_requests=true` on REST), and tags each run with `active` (`gh.sh:699–710`).\n   - `baseBuild` filters to `r.active && BUILD_EVENTS.includes(r.event)`, sorts descending by `created_at`, groups by `workflow_id`, and picks the newest `completed` run with a decided conclusion (`!UNDECIDED.has(r.conclusion)`, skipping `cancelled`, `skipped`, `neutral`, `stale`) (`cli.ts:2104–2109`).\n4. **Failed base branch**:\n   - Any workflow whose decided run has a conclusion in `FAILED` (`failure`, `timed_out`, `startup_failure`, `action_required`) puts `\"The last build of <base> failed: ...\"` on the first line of `text` and `notes` via `leadWith`, names every failed workflow with its conclusion, short SHA, and URL (plus any newer in-progress run URL), and prepends `build.first` to `Next:`/`next` instructing the agent to fix `<base>` before any other work on `#<issue>` and suggesting a subagent in its own worktree (`cli.ts:2117–2128`).\n5. **Unreadable GitHub, no finished run, and crowded run window**:\n   - Any failure or invalid JSON from `ghRun` is caught and returns `\"The last build of <base> is unknown: GitHub could not be read: ... Do not take <base> as green: ...\"` (`cli.ts:2099–2102`).\n   - Zero decided completed runs (no runs, only queued/in-progress runs, only deleted/disabled workflows, or only undecided conclusions) returns `\"The last build of <base> is unknown: no run on <base> has finished. Do not take <base> as green: ...\"` (`cli.ts:2112`).\n   - When no failure is seen but any event returned `>= 100` runs (`RUN_WINDOW`), `baseBuild` returns `unknown` rather than green because an older workflow could be hidden past the 100-run window (`cli.ts:2103, 2114`). If a failure *is* seen in the window, it still reports the failure rather than hiding it behind `crowded`.\n6. **Green base branch**:\n   - When `failed` is empty, `decided` is non-empty, and `crowded` is empty, `baseBuild` returns `{ lines: ['The last build of <base> passed: <names>.'] }` with no `first` override, leaving `next` and the workflow start transition unchanged (`cli.ts:2115, 2125–2129`).\n7. **Other edge cases checked**:\n   - `gh.sh branch-runs` does not use `cached`, so `GH_CACHE_TTL` cannot serve stale build results (`gh.sh:400, 684–711`).\n   - Non-alphanumeric base branch names are URL-encoded in the Actions link and sanitized to `base` in the suggested hotfix slug (`cli.ts:2098, 2119`).\n\n### What I could not judge from these files\n- `scripts/export/flow/public.ts` and the `bin/ndev` entrypoint are not among the linked files, so I could not verify CLI argument parsing for `ndev flow start`/`create` before `dispatchFlow`, or how the returned `{ text, next, notes }` object is printed to stdout.\n- `scripts/github/lib.sh` is not among the linked files, so I could not verify `GH` and `gh_resolve_repo`.\n- Live GitHub API / `gh` CLI behavior for `gh workflow list --all --limit 500 --json id,state` and `gh run list --branch ... --event ... --limit 100 --json ...` (including repositories with >500 workflows on the `gh` path before REST fallback) was not executed.\n- `ndev flow start <issue> --pr <pr>` routes to `repairFlow` + `started` without calling `baseBuild` (`cli.ts:2202–2213`), which attaches an existing open PR rather than starting fresh work from the base branch.\n",
+    "commit": "6bd32c9d768c248dbe51ee445a14600963e9379e",
+    "covers": {
+      "statement": "sha256:6ccf066b028673cc2704a93be260c5dc5a1814be14304a41ab1d81329c6de25c",
+      "code scripts/export/flow/cli.ts": "sha256:24ee730e84c9e5a33af7650c7a356e226484848f57f9448a5e6886ced9a00ac8",
+      "code scripts/github/gh.sh": "sha256:8903b7506cfbd85a26584c376e4389d72d684288e9bd31d09d1374a48add2f77",
+      "checks": "sha256:2a0eb4cc013a0d97a7305a92db713a959aabe499fe7147714c61de42e251dfde",
+      "check test scripts/export/tests/ndev-workflow.test.mjs": "sha256:b34d1415f64a54b29e8f7c3e7ee7f901275bd77d98603c45d9af2aa82edd5a21"
+    }
+  }
+}

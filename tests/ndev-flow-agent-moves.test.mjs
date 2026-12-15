@@ -100,7 +100,7 @@ test('one issue cannot goto past development alone while its PR carries another'
   assert.equal(held.state().state, 'developing')
 })
 
-for (const [state, args] of [['ci', ['finished-interview']], ['developing', ['interview']], ['blocked', ['add-migration', 'add_col']]]) {
+for (const [state, args] of [['ci', ['finished-interview']], ['developing', ['interview']], ['blocked', ['add-migration', 'add_col']], ['developing', ['authorise-review', '--head', 'abc1234', '--reason', 'extra']]]) {
   test(`${args[0]} in the state ${state} is refused, and the refusal names skip and goto`, t => {
     const held = fixture(t, { state, ...(state === 'blocked' ? { previous: 'developing', blocked: { message: 'm', at: 1 } } : {}) })
     const r = held.flow(...args)
