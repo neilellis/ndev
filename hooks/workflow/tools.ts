@@ -54,6 +54,7 @@ export type Workflow = {
   prs: number[]
   prTitle?: string
   prBody?: string
+  pendingMoves?: string[]
   // Two to five lower-case words from the agent. The Orca workspace is <issue>-<shortName>, and <PR>-<shortName> once a PR is added.
   shortName?: string
   // What Orca shows now, so that a save sends only a change.
@@ -711,6 +712,13 @@ async function setUpPr($: EngineInterface, wf: Workflow, title: string, shared?:
   if (!number) throw new Error(`gh.sh pr-new printed no pull request URL: ${made.slice(0, 200)}`)
   wf.prs = [Number(number)]
   wf.prTitle = wf.prBody = undefined
+  if (wf.pendingMoves?.length && !wf.direct) {
+    const queued = wf.pendingMoves
+    wf.pendingMoves = undefined
+    for (const body of queued) {
+      try { await comment($, wf.root, wf.repo, wf.prs[0], body) } catch { /* best-effort flush */ }
+    }
+  }
   return note
 }
 
@@ -2128,12 +2136,18 @@ export async function jump($: EngineInterface, wf: Workflow, facts: Facts, verb:
     notes.push(await startReview($, wf, facts))
     await saveWorkflow($, wf)
   }
-  if (wf.prs[0] && !wf.direct) {
+  if (!wf.direct) {
     const what = verb === 'skip' ? `skip "${from}", at ${sha.slice(0, 8)}: ${reason}` : `goto "${to}" from "${from}", at ${sha.slice(0, 8)}: ${reason}`
-    try {
-      await comment($, wf.root, wf.repo, wf.prs[0], `<!-- work-heavy-auto:workflow -->\n**work-heavy-auto:** ${by === 'human' ? 'The human ran /flow' : 'The agent ran'}: ${what}`)
-    } catch (error) {
-      notes.push(`The PR does not record this: ${error instanceof Error ? error.message : String(error)}`)
+    const body = `<!-- work-heavy-auto:workflow -->\n**work-heavy-auto:** ${by === 'human' ? 'The human ran /flow' : 'The agent ran'}: ${what}`
+    if (wf.prs[0]) {
+      try {
+        await comment($, wf.root, wf.repo, wf.prs[0], body)
+      } catch (error) {
+        notes.push(`The PR does not record this: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    } else {
+      ;(wf.pendingMoves ??= []).push(body)
+      await saveWorkflow($, wf)
     }
   }
   return { from, notes, holds, reason }

@@ -764,6 +764,13 @@ function setUpPr(wf: Workflow, title: string): string | undefined {
   wf.prs = [Number(number)]
   delete wf.prTitle
   delete wf.prBody
+  if (wf.pendingMoves?.length && !wf.direct && wf.prs[0]) {
+    const queued = wf.pendingMoves
+    delete wf.pendingMoves
+    for (const body of queued) {
+      try { comment(wf, wf.prs[0], body) } catch { /* best-effort flush */ }
+    }
+  }
   return note
 }
 
@@ -1687,10 +1694,16 @@ function jumpTo(wf: Workflow, config: Config, verb: string, to: Position, reason
   apply(wf, to, verb, notes)
   if (owner) wf.owner = owner
   save(wf)
-  if (wf.prs[0] && !wf.direct) {
+  if (!wf.direct) {
     const what = verb === 'skip' ? `skip "${from}", at ${sha.slice(0, 8)}: ${reason}` : `goto "${to.state}" from "${from}", at ${sha.slice(0, 8)}: ${reason}`
-    try { comment(wf, wf.prs[0], `The ${by} ran ${FLOW} ${what}`) }
-    catch (error) { notes.push(`PR #${wf.prs[0]} does not record this ${verb}: ${(error as Error).message}. Repair: post the reason on PR #${wf.prs[0]} with ${FLOW} comment.`) }
+    const body = `The ${by} ran ${FLOW} ${what}`
+    if (wf.prs[0]) {
+      try { comment(wf, wf.prs[0], body) }
+      catch (error) { notes.push(`PR #${wf.prs[0]} does not record this ${verb}: ${(error as Error).message}. Repair: post the reason on PR #${wf.prs[0]} with ${FLOW} comment.`) }
+    } else {
+      ;(wf.pendingMoves ??= []).push(body)
+      save(wf)
+    }
   }
   return report(wf, config, notes)
 }
