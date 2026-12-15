@@ -1,0 +1,19 @@
+{
+  "requirement": "REQ-0003",
+  "checks": [
+    {
+      "name": "base branch last build check on flow start and create",
+      "run": [
+        "node",
+        "--test",
+        "--test-name-pattern",
+        "last build of main",
+        "scripts/export/tests/ndev-workflow.test.mjs"
+      ],
+      "files": [
+        "scripts/export/tests/ndev-workflow.test.mjs"
+      ],
+      "proof": "^ℹ pass [1-9]\\d*$"
+    }
+  ]
+}
