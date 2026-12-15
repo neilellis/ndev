@@ -24,6 +24,8 @@ function fixture(t, rollups, record = { state: 'ci' }, pr = {}) {
     writeFileSync(join(root, `commit-${sha}.json`), JSON.stringify({ sha, parents: lineage[index + 1] ? [{ sha: lineage[index + 1] }] : [] }))
     const names = pr.earlier?.[sha]
     if (names) writeFileSync(join(root, `api-${sha}.json`), JSON.stringify({ total_count: names.length, check_runs: names.map(([name, conclusion]) => ({ name, status: 'completed', conclusion: conclusion.toLowerCase() })) }))
+    const statuses = pr.earlierStatuses?.[sha]
+    if (statuses) writeFileSync(join(root, `status-${sha}.json`), JSON.stringify({ statuses: statuses.map(([context, state]) => ({ context, state: state.toLowerCase() })) }))
   })
   writeFileSync(join(bin, 'gh'), `#!/bin/sh
 echo "$*" >> "${root}/gh.log"
@@ -31,6 +33,7 @@ if [ "$1" = api ]; then
   sha=$(echo "$2" | sed 's|.*/commits/\\([0-9a-f]*\\).*|\\1|')
   case "$2" in
     */check-runs*) cat "${root}/api-$sha.json" 2>/dev/null || echo '{"total_count":0,"check_runs":[]}' ;;
+    */status*) cat "${root}/status-$sha.json" 2>/dev/null || echo '{"statuses":[]}' ;;
     *) cat "${root}/commit-$sha.json" ;;
   esac
   exit 0
@@ -191,5 +194,24 @@ test('wait checks reads the earlier commits only once the head has no running or
   const f = fixture(t, [[run('lint', 'QUEUED', '', '2026-11-24T10:05:00Z')], [green('lint')]], { state: 'ci' }, { earlier: { [EARLIER]: [['lint', 'SUCCESS']] } })
   const result = wait(f, ['checks', '7', '--period', '1'])
   assert.equal(result.status, 0, result.stdout || result.stderr)
-  assert.deepEqual(f.calls().map(call => call.split(' ')[0]), ['pr', 'pr', 'api', 'api'])
+  assert.deepEqual(f.calls().map(call => call.split(' ')[0]), ['pr', 'pr', 'api', 'api', 'api'])
+})
+
+test('wait checks keeps a queued run when a completed run shares the same startedAt timestamp', t => {
+  const same = '2026-11-24T10:05:00Z'
+  const f = fixture(t, [
+    [run('checks', 'QUEUED', '', same), run('checks', 'COMPLETED', 'SUCCESS', same)],
+    [run('checks', 'COMPLETED', 'SUCCESS', same)],
+  ])
+  const result = wait(f, ['checks', '7', '--period', '1'])
+  assert.equal(result.status, 0, result.stdout || result.stderr)
+  assert.equal(result.json.result.attempts, 2)
+})
+
+test('wait checks waits for StatusContext checks that ran on the earlier commit', t => {
+  const statusOk = { __typename: 'StatusContext', context: 'ci/circleci', state: 'SUCCESS', targetUrl: 'https://circleci.com/1' }
+  const f = fixture(t, [[green('lint')], [green('lint'), statusOk]], { state: 'ci' }, { earlier: { [EARLIER]: [['lint', 'SUCCESS']] }, earlierStatuses: { [EARLIER]: [['ci/circleci', 'SUCCESS']] } })
+  const result = wait(f, ['checks', '7', '--period', '1'])
+  assert.equal(result.status, 0, result.stdout || result.stderr)
+  assert.equal(result.json.result.attempts, 2)
 })

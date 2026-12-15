@@ -3,6 +3,8 @@ import { CliError } from './common.mjs'
 const waiting = new Set(['PENDING', 'EXPECTED'])
 const passing = new Set(['SUCCESS', 'NEUTRAL', 'SKIPPED'])
 
+const isRunning = item => item.__typename === 'StatusContext' || item.context ? waiting.has(item.state) : item.status !== 'COMPLETED'
+
 export function newestRuns(items) {
   const latest = new Map()
   for (const item of items) {
@@ -11,18 +13,20 @@ export function newestRuns(items) {
     const key = `${item.workflowName ?? ''}\0${label}`
     const known = item.startedAt && !item.startedAt.startsWith('0001-') ? item.startedAt : ''
     const started = known || (item.status === 'COMPLETED' || item.state ? '' : '9999')
+    const running = isRunning(item)
     const seen = latest.get(key)
-    if (!seen || started >= seen.started) latest.set(key, { started, item, label })
+    const wins = !seen || started > seen.started || (started === seen.started && (running || !seen.running))
+    if (wins) latest.set(key, { started, running, item, label })
   }
   return [...latest.values()]
 }
 
 function newest(items) {
-  return newestRuns(items).map(({ item, label }) => ({
+  return newestRuns(items).map(({ item, label, running }) => ({
     label,
     name: [item.workflowName, label].filter(Boolean).join('/'),
     conclusion: item.conclusion || item.state || item.status || '',
-    running: item.__typename === 'StatusContext' || item.context ? waiting.has(item.state) : item.status !== 'COMPLETED',
+    running,
     url: item.detailsUrl || item.targetUrl || '',
   }))
 }
@@ -63,11 +67,16 @@ export function settleChecks(number, pr, earlierNames = []) {
   return { satisfied: true, pr: number, sha, checks, detail: `Checks passed on ${short}: ${list(checks)}.` }
 }
 
-export const earlierCheckNames = (sha, found) => {
+export const earlierCheckNames = (sha, found, statusFound) => {
   if (!Array.isArray(found?.check_runs) || !Number.isInteger(found.total_count) || found.total_count > found.check_runs.length) {
     throw new CliError(1, `gh api returned an unusable check-runs list for earlier commit ${sha}: ${JSON.stringify(found).slice(0, 300)}.`, { repair: 'Run gh auth status and retry.' })
   }
-  return [...new Set(found.check_runs.filter(run => run.conclusion !== 'skipped').map(run => run.name))]
+  if (statusFound !== undefined && !Array.isArray(statusFound?.statuses)) {
+    throw new CliError(1, `gh api returned an unusable commit status list for earlier commit ${sha}: ${JSON.stringify(statusFound).slice(0, 300)}.`, { repair: 'Run gh auth status and retry.' })
+  }
+  const runNames = found.check_runs.filter(run => run.conclusion !== 'skipped').map(run => run.name)
+  const statusNames = (statusFound?.statuses ?? []).map(status => status.context).filter(Boolean)
+  return [...new Set([...runNames, ...statusNames])]
 }
 
 const newerRun = (a, b) => a.createdAt === b.createdAt ? a.databaseId > b.databaseId : a.createdAt > b.createdAt

@@ -266,7 +266,11 @@ function makeCheck(kind, positional, shell, repair, context) {
         const commit = await remoteJson('gh', ['api', apiPath(sha)], settings)
         if (typeof commit?.parents?.[0]?.sha !== 'string') break
         sha = commit.parents[0].sha
-        names = earlierCheckNames(sha, await remoteJson('gh', ['api', `${apiPath(sha)}/check-runs?per_page=100`], settings))
+        const [checkRuns, commitStatus] = await Promise.all([
+          remoteJson('gh', ['api', `${apiPath(sha)}/check-runs?per_page=100`], settings),
+          remoteJson('gh', ['api', `${apiPath(sha)}/status`], settings),
+        ])
+        names = earlierCheckNames(sha, checkRuns, commitStatus)
       }
       earlier.set(head, names)
       return names
